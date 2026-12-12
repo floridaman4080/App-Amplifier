@@ -25,7 +25,13 @@ internal sealed class AppRow : UserControl
     public const int WatchdogX = 578;
 
     /// <summary>Jedna bublina pro cely program - kazda instance ToolTip stoji okno.</summary>
-    private static readonly ToolTip Tips = new();
+    private static readonly ToolTip Tips = new()
+    {
+        AutoPopDelay = 15000,
+        InitialDelay = 300,
+        ReshowDelay = 150,
+        ShowAlways = true,
+    };
 
     private bool _suppress;
     private bool _wasDucking;
@@ -122,7 +128,32 @@ internal sealed class AppRow : UserControl
             _name.Text = Entry.DisplayName;
         }
         _mute.Text = S.T("M", "M", "静");
-        Tips.SetToolTip(_mute, S.T("Mute this app", "Ztlumit aplikaci", "静音此应用"));
+
+        string appTip = string.IsNullOrEmpty(Entry.ExePath)
+            ? Entry.DisplayName
+            : $"{Entry.DisplayName}\n{Entry.ExePath}";
+        Tips.SetToolTip(_name, appTip);
+        Tips.SetToolTip(_icon, appTip);
+
+        Tips.SetToolTip(_meter, S.T(
+            "Live perceived peak meter (green: normal, orange: > -2 dBFS, red: near clipping).",
+            "Živý špičkový metr slyšené hlasitosti (zelená: v pořádku, oranžová: silné, červená: blízko ořezu).",
+            "实时听感峰值电平表（绿色：正常，橙色：较响 >80%，红色：接近削波 >97%）。"));
+
+        Tips.SetToolTip(_slider, S.T(
+            "Drag to set gain (0–400 %). Double-click or press Home to reset to 100 %; wheel or Left/Right adjusts by 5 %.\n" +
+            "Tick marks show 100 % original volume, watchdog ceiling, and current Windows mixer level.",
+            "Táhni pro nastavení zesílení (0–400 %). Dvojklik nebo Home vrátí 100 %; kolečko a šipky po 5 %.\n" +
+            "Rysky ukazují původních 100 %, strop hlídače a aktuální hlasitost ve směšovači Windows.",
+            "拖动调整此应用增益（0%–400%）。双击滑块或按 Home 键恢复 100%，滚轮与左右方向键步进 5%。\n" +
+            "轨道刻度依次表示：100% 原始音量、橙色响度上限线、以及当前 Windows 混音器实际音量。"));
+
+        Tips.SetToolTip(_percent, S.T(
+            "Target gain for this app. Green bold = boosted above 100 %; orange = currently ducked by watchdog.",
+            "Nastavené zesílení této aplikace. Zeleně tučně = nad 100 %; oranžově = hlídač právě ubírá.",
+            "此应用的目标增益。绿色加粗表示高于 100% 放大；橙色表示响度守护正在动态压限。"));
+
+        Tips.SetToolTip(_mute, S.T("Mute or unmute this app", "Ztlumit nebo zrušit ztlumení aplikace", "静音或取消静音此应用"));
         UpdateWatchdogVisual();
         _slider.RefreshLanguage();
     }

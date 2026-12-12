@@ -12,6 +12,14 @@ internal sealed class WatchdogSettingsForm : Form
     private readonly NumericUpDown _smoothness = new();
     private readonly Label _preview = new();
     private readonly Label _scope = new();
+    private readonly ToolTip _tips = new()
+    {
+        AutoPopDelay = 15000,
+        InitialDelay = 300,
+        ReshowDelay = 150,
+        ShowAlways = true,
+    };
+    private readonly Icon _windowIcon;
 
     public int CeilingPercent => (int)_ceiling.Value;
     public int FloorPercent => (int)_floor.Value;
@@ -23,6 +31,8 @@ internal sealed class WatchdogSettingsForm : Form
                                 int releaseMs, int smoothnessPercent)
     {
         Text = S.T("Loud sound watchdog", "Hlídač hlasitých zvuků", "响度守护设置");
+        _windowIcon = AppIcons.CreateWindowIcon();
+        Icon = _windowIcon;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -36,7 +46,16 @@ internal sealed class WatchdogSettingsForm : Form
                 "Určuje, jak brzy hlídač zabere. Zvuk hlasitější než tahle mez\n" +
                 "se stáhne. Níž = přísnější, plná hlasitost zůstane jen tichým zvukům.",
                 "决定响度守护何时介入，超过此阈值的声音会被自动压低。\n" +
-                "数值越低越严格，仅较轻的声音会保持完整增益。"));
+                "数值越低越严格，仅较轻的声音会保持完整增益。"),
+            S.T("Output loudness ceiling (10–120 %, default 100 %).\n" +
+                "100 % means a boosted app never plays louder than an unboosted app at full level.\n" +
+                "Lower values trigger earlier and keep only quiet sounds boosted.",
+                "Strop výsledné hlasitosti (10–120 %, výchozí 100 %).\n" +
+                "100 % znamená, že zesílená aplikace nikdy nepřekročí plnou původní hlasitost.\n" +
+                "Nižší hodnoty zabírají dříve a plný boost nechají jen tichým zvukům.",
+                "输出响度上限（范围 10%–120%，默认 100%）。\n" +
+                "100% 表示即使应用被放大，最终输出也不会超过原满音量（防枪声/爆音）；\n" +
+                "数值越低介入越早，仅轻声细节享受完整放大增益。"));
 
         Add(S.T("Lowest volume", "Nejnižší hlasitost", "最低音量下限"), _floor, 10, 100, floorPercent, "%", 82,
             S.T("How far down the watchdog may pull. 100 % = never below the original\n" +
@@ -44,7 +63,16 @@ internal sealed class WatchdogSettingsForm : Form
                 "Kam až smí hlídač stáhnout. 100 % = nikdy pod původní hlasitost,\n" +
                 "takže hlídá jen zesílené aplikace. Níž = hlídá i nezesílené.",
                 "限制响度守护最多可将音量压低到多少。100% 表示绝不低于原始音量，\n" +
-                "仅守护已放大的应用；调低则同时对未放大的应用生效。"));
+                "仅守护已放大的应用；调低则同时对未放大的应用生效。"),
+            S.T("Minimum gain floor the watchdog is allowed to duck down to (10–100 %, default 100 %).\n" +
+                "At 100 % it only pulls back added boost and never lowers unboosted apps.\n" +
+                "Below 100 % it also protects unboosted apps from sudden loud spikes.",
+                "Nejnižší hlasitost, kam smí hlídač stáhnout (10–100 %, výchozí 100 %).\n" +
+                "Při 100 % ubírá jen přidaný boost a nezesílené aplikace nechává být.\n" +
+                "Pod 100 % hlídá i nezesílené aplikace proti náhlým špičkám.",
+                "响度守护允许压低到的最低音量下限（范围 10%–100%，默认 100%）。\n" +
+                "设为 100% 时仅回收超出的放大增益，绝不压低原始音量；\n" +
+                "低于 100% 时会对所有应用（包括未放大应用）进行动态防爆音压限。"));
 
         Add(S.T("Attack", "Nájezd útlumu", "压限响应时间"), _attack, 1, 500, attackMs, "ms", 150,
             S.T("How fast it grabs. Shorter catches sharp sounds too, but can be\n" +
@@ -52,7 +80,13 @@ internal sealed class WatchdogSettingsForm : Form
                 "Jak rychle hlídač zabere. Kratší chytí i ostré zvuky, ale může být\n" +
                 "slyšet jako cvaknutí. Pod 16 ms už rozhoduje perioda vzorkování.",
                 "音量压低的速度。数值越小越能快速压住突发爆音，但过短可能听出\n" +
-                "轻微咔嗒声；低于 16 ms 时受限于采样周期。"));
+                "轻微咔嗒声；低于 16 ms 时受限于采样周期。"),
+            S.T("How fast ducking reaches full attenuation when a loud sound hits (1–500 ms, default 100 ms).\n" +
+                "Shorter catches sharp transients faster but may sound clicky; below 16 ms is limited by the WinForms timer (~15.6 ms).",
+                "Jak rychle útlum plně nastoupí při hlasitém zvuku (1–500 ms, výchozí 100 ms).\n" +
+                "Kratší chytí ostré špičky rychleji, ale může cvakat; pod 16 ms omezuje perioda časovače (~15,6 ms).",
+                "检测到强音后音量完全压低到目标值所需的时间（范围 1–500 ms，默认 100 ms）。\n" +
+                "数值越小越能瞬间压住突发尖锐爆音，但过短可能产生轻微咔嗒声；低于 16 ms 时受限于系统采样周期（约 15.6 ms）。"));
 
         Add(S.T("Release", "Návrat hlasitosti", "音量恢复时间"), _release, 100, 3000, releaseMs, "ms", 218,
             S.T("How fast the volume comes back. A short release pumps on dense\n" +
@@ -60,7 +94,13 @@ internal sealed class WatchdogSettingsForm : Form
                 "Jak rychle se hlasitost vrátí. Krátký návrat u hutné zvukové\n" +
                 "kulisy pumpuje - hlasitost dýchá nahoru a dolů.",
                 "强音过后音量回升的速度。数值过短时，在密集音频场景下可能出现\n" +
-                "明显的“抽吸”忽大忽小感。"));
+                "明显的“抽吸”忽大忽小感。"),
+            S.T("How fast gain returns to your slider setting after the loud sound ends (100–3000 ms, default 1000 ms).\n" +
+                "Too short causes audible pumping/breathing; longer values sound smoother.",
+                "Jak rychle se zesílení vrátí na nastavenou hodnotu po odeznění hluku (100–3000 ms, výchozí 1000 ms).\n" +
+                "Příliš krátký čas způsobuje pumpování hlasitosti; delší zní přirozeněji.",
+                "强音结束后音量回升至设定增益所需的时间（范围 100–3000 ms，默认 1000 ms，步进 50 ms）。\n" +
+                "时间过短容易在连续音效中产生明显的忽大忽小“抽吸感”；时间较长则过渡更自然平滑。"));
 
         Add(S.T("Transition shape", "Plynulost přechodu", "过渡曲线平滑度"), _smoothness, 0, 100, smoothnessPercent, "%", 286,
             S.T("The shape of the transition, not its length. 0 % = even ramp, arrives\n" +
@@ -68,7 +108,16 @@ internal sealed class WatchdogSettingsForm : Form
                 "Tvar přechodu, ne jeho délka. 0 % = rovnoměrná rampa, dojede přesně\n" +
                 "v zadaném čase. 100 % = měkký exponenciální náběh i doběh.",
                 "控制音量变化的曲线形状（不改变时长）。0% 为匀速线性过渡，准时到达；\n" +
-                "100% 为柔和的指数级平滑起落。"));
+                "100% 为柔和的指数级平滑起落。"),
+            S.T("Blends between linear ramp and exponential curve without changing Attack/Release times (0–100 %, default 100 %).\n" +
+                "0 % = constant-speed linear ramp (hits target exactly on time, sharper corners).\n" +
+                "100 % = smooth exponential curve (fast initial response, soft landing).",
+                "Míchá lineární rampu a exponenciální křivku bez změny časů nájezdu a návratu (0–100 %, výchozí 100 %).\n" +
+                "0 % = rovnoměrná lineární rampa (dojede přesně v čase, ostřejší zlomy).\n" +
+                "100 % = měkká exponenciální křivka (rychlý rozjezd, plynulý dojezd).",
+                "在匀速线性斜坡与指数平滑曲线之间混合，不改变响应/恢复总时长（范围 0%–100%，默认 100%）。\n" +
+                "0% = 纯线性匀速过渡，准时到达但起止拐点较硬；\n" +
+                "100% = 柔和的指数曲线，起速灵敏、收尾平滑自然。"));
 
         _release.Increment = 50;
 
@@ -109,6 +158,21 @@ internal sealed class WatchdogSettingsForm : Form
             _attack.Value = 100; _release.Value = 1000; _smoothness.Value = 100;
         };
 
+        _tips.SetToolTip(_scope, S.T(
+            "Live summary of whether the watchdog applies only to boosted apps or to every app in the mixer.",
+            "Živý přehled, zda hlídač působí jen na zesílené aplikace, nebo na všechny.",
+            "根据当前“最低音量下限”实时显示响度守护的作用范围。"));
+        _tips.SetToolTip(_preview, S.T(
+            "Calculated raw input level at which the watchdog starts pulling gain down for the example app.",
+            "Vypočítaná úroveň vstupu, od které hlídač u ukázkové aplikace začne ubírat zesílení.",
+            "根据当前“响度上限”实时计算的压限触发电平示例。"));
+        _tips.SetToolTip(reset, S.T(
+            "Restore all 5 watchdog parameters to recommended defaults (Ceiling 100 %, Floor 100 %, Attack 100 ms, Release 1000 ms, Smoothness 100 %).",
+            "Vrátí všech 5 parametrů hlídače na doporučené výchozí hodnoty (100 %, 100 %, 100 ms, 1000 ms, 100 %).",
+            "将以上 5 项参数一键恢复为推荐默认值（上限 100%、下限 100%、响应 100 ms、恢复 1000 ms、平滑度 100%）。"));
+        _tips.SetToolTip(ok, S.T("Save and apply watchdog settings immediately.", "Uloží a ihned použije nastavení hlídače.", "保存并立即应用响度守护参数。"));
+        _tips.SetToolTip(cancel, S.T("Close without saving changes.", "Zavře okno bez uložení změn.", "放弃本次修改并关闭窗口。"));
+
         Controls.AddRange(new Control[] { separator, _scope, _preview, ok, cancel, reset });
         AcceptButton = ok;
         CancelButton = cancel;
@@ -119,7 +183,7 @@ internal sealed class WatchdogSettingsForm : Form
     }
 
     private void Add(string caption, NumericUpDown box, int min, int max, int value,
-                     string unit, int top, string help)
+                     string unit, int top, string help, string tooltip)
     {
         var label = new Label { Text = caption, Left = 16, Top = top + 2, Width = 120 };
         box.SetBounds(140, top, 70, 24);
@@ -138,7 +202,21 @@ internal sealed class WatchdogSettingsForm : Form
             ForeColor = Color.FromArgb(110, 110, 110),
             Font = new Font("Microsoft YaHei UI", 8f),
         };
+        _tips.SetToolTip(label, tooltip);
+        _tips.SetToolTip(box, tooltip);
+        _tips.SetToolTip(unitLabel, tooltip);
+        _tips.SetToolTip(helpLabel, tooltip);
         Controls.AddRange(new Control[] { label, box, unitLabel, helpLabel });
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _tips.Dispose();
+            _windowIcon?.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     private void UpdatePreview()

@@ -11,12 +11,22 @@ namespace ZesilovacAplikaci;
 internal sealed class GuideForm : Form
 {
     private readonly PreampBackend _preamp;
+    private readonly ToolTip _tips = new()
+    {
+        AutoPopDelay = 15000,
+        InitialDelay = 300,
+        ReshowDelay = 150,
+        ShowAlways = true,
+    };
+    private readonly Icon _windowIcon;
 
     public GuideForm(PreampBackend preamp)
     {
         _preamp = preamp;
 
         Text = S.T("Setup guide", "Návod k nastavení", "设置向导");
+        _windowIcon = AppIcons.CreateWindowIcon();
+        Icon = _windowIcon;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -131,9 +141,29 @@ internal sealed class GuideForm : Form
                 MessageBox.Show(this, problem, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
         };
 
+        _tips.SetToolTip(docs, S.T(
+            "Open Equalizer APO official online documentation in your browser.",
+            "Otevře oficiální online dokumentaci Equalizer APO v prohlížeči.",
+            "在默认浏览器中打开 Equalizer APO 官方在线配置文档。"));
+        _tips.SetToolTip(devices, S.T(
+            "Launch Equalizer APO Device Selector as administrator to tick your speakers or headphones.",
+            "Spustí výběr zařízení Equalizer APO jako správce pro zaškrtnutí sluchátek či reproduktorů.",
+            "以管理员身份打开 Equalizer APO 设备选择器，勾选需要放大的耳机或扬声器。"));
+        _tips.SetToolTip(close, S.T("Close the setup guide.", "Zavře návod k nastavení.", "关闭设置向导窗口。"));
+
         Controls.AddRange(new Control[] { docs, devices, close });
         AcceptButton = close;
         CancelButton = close;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _tips.Dispose();
+            _windowIcon?.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     /// <summary>绘制单个步骤并返回下一步的垂直起始坐标。</summary>

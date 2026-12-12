@@ -27,7 +27,16 @@ internal sealed class MainForm : Form
     private readonly NumericUpDown _reserveBox = new();
     private readonly ComboBox _language = new();
     private readonly NotifyIcon _tray = new();
+    private readonly ToolTip _tips = new()
+    {
+        AutoPopDelay = 15000,
+        InitialDelay = 300,
+        ReshowDelay = 150,
+        ShowAlways = true,
+    };
     private readonly GainStore _store = new();
+    private Icon _windowIcon;
+    private Icon _trayIcon;
     private bool _loading;
     private bool _exiting;
     private bool _systemShutdown;
@@ -35,7 +44,7 @@ internal sealed class MainForm : Form
 
     // Vsechno, co nese text, si drzime - pri prepnuti jazyka se prepisuje na miste.
     private Label _capSound, _capWatchdog, _capDisplay, _capApp, _capApo;
-    private Label _reserveLabel, _reserveUnit, _languageLabel;
+    private Label _percentSign, _reserveLabel, _reserveUnit, _languageLabel;
     private Label _colApp, _colGain, _colMute, _colGuard;
     private Button _tweakButton, _setupButton, _devicesButton, _guideButton, _downloadButton;
     private Button _resetButton, _removeButton;
@@ -50,6 +59,8 @@ internal sealed class MainForm : Form
         _engine = new MixerEngine(_preamp);
 
         Text = S.T("App Amplifier", "Zesilovač aplikací", "应用音量放大器");
+        _windowIcon = AppIcons.CreateWindowIcon();
+        Icon = _windowIcon;
         ClientSize = new Size(700, 640);
         MinimumSize = new Size(716, 520);
         StartPosition = FormStartPosition.CenterScreen;
@@ -208,7 +219,7 @@ internal sealed class MainForm : Form
         _limitBox.TextAlign = HorizontalAlignment.Right;
         _limitBox.ValueChanged += (_, _) => ApplyLimitToRows();
 
-        var percentSign = new Label { Text = "%", Left = 302, Top = 16, Width = 16 };
+        _percentSign = new Label { Text = "%", Left = 302, Top = 16, Width = 16 };
 
         _reserveLabel = new Label { Left = 344, Top = 16, Width = 108 };
         _reserveBox.SetBounds(456, 12, 62, 24);
@@ -326,7 +337,7 @@ internal sealed class MainForm : Form
 
         footer.Controls.AddRange(new Control[]
         {
-            _capSound, _protect, _limitBox, percentSign, _reserveLabel, _reserveBox, _reserveUnit,
+            _capSound, _protect, _limitBox, _percentSign, _reserveLabel, _reserveBox, _reserveUnit,
             _capWatchdog, _watchdog, _tweakButton,
             _capDisplay, _peakOnSlider, _languageLabel, _language,
             _capApp, _autostart, _background,
@@ -378,7 +389,146 @@ internal sealed class MainForm : Form
         _trayExit.Text = S.T("Exit", "Ukončit", "退出");
 
         foreach (var row in _rows.Values) row.RefreshLanguage();
+        ApplyTooltips();
         UpdateStatus();
+    }
+
+    /// <summary>为主窗口全部参数与控件设置悬浮提示，并在切换语言时即时更新。</summary>
+    private void ApplyTooltips()
+    {
+        void Tip(string text, params Control[] controls)
+        {
+            foreach (var c in controls) _tips.SetToolTip(c, text);
+        }
+
+        Tip(S.T(
+            "Total device headroom = your manual Equalizer APO preamp + the extra gain added by this app.",
+            "Celková rezerva zařízení = tvůj ruční preamp v Equalizer APO + příspěvek této aplikace.",
+            "当前设备总余量 = 您在 Equalizer APO 中手动设置的前置放大 + 本程序动态补充的前置放大。\n单应用最终音量 = 设备总余量 × 该应用的 Windows 会话音量。"),
+            _status, _hint);
+
+        Tip(S.T(
+            "Active and recently active audio applications, sorted with playing apps on top.",
+            "Aktivní a nedávné aplikace se zvukem, hrající aplikace jsou nahoře.",
+            "当前正在输出或近期活动过的应用程序列表，正在发声的应用优先排在上方。"),
+            _colApp);
+
+        Tip(S.T(
+            "Per-app gain slider (0–400 %). Double-click or press Home to reset to 100 %; use mouse wheel or arrow keys for 5 % steps.",
+            "Slider zesílení pro aplikaci (0–400 %). Dvojklik nebo Home vrátí 100 %; kolečko a šipky posouvají po 5 %.",
+            "单应用增益滑块（0%–400%）。双击滑块或按 Home 键可快速复位为 100%，\n支持鼠标滚轮和左右方向键以 5% 步进微调。"),
+            _colGain);
+
+        Tip(S.T(
+            "Target gain percentage and mute button. Green bold = boosted above 100 %, orange = loudness watchdog is ducking.",
+            "Cílové zesílení v procentech a tlačítko ztlumení. Zeleně tučně = nad 100 %, oranžově = hlídač právě ubírá.",
+            "显示目标增益百分比与快捷静音按钮。\n绿色加粗表示高于 100% 放大状态；橙色表示响度守护正在压限。"),
+            _colMute);
+
+        Tip(S.T(
+            "Per-app loudness watchdog strength (0–100 %). 0 % ignores the app; 100 % applies full protection.",
+            "Síla hlídače u konkrétní aplikace (0–100 %). 0 % aplikaci ignoruje; 100 % je plná ochrana.",
+            "单个应用的响度守护强度（0%–100%）。\n0% 表示忽略此应用不压限；100% 表示完整压限保护；点击数字可快速切换挡位。"),
+            _colGuard);
+
+        Tip(S.T(
+            "Limits how far every gain slider can go to prevent accidental blasts. Turn off to unlock up to 400 % (+12 dB).",
+            "Omezuje horní doraz všech sliderů proti nechtěné ráně do uší. Vypnutím se odemkne až 400 % (+12 dB).",
+            "音量上限保护（默认开启）：限制所有应用滑块可拖动的最大上限，防止误拉过高损伤听力或爆音。\n取消勾选后可解锁至最高 400% (+12 dB)。"),
+            _protect);
+
+        Tip(S.T(
+            "Maximum allowed gain percentage while Volume protection is enabled (100–400 %, default 150 %).",
+            "Maximální povolené zesílení při zapnuté ochraně hlasitosti (100–400 %, výchozí 150 %).",
+            "音量上限保护开启时，滑块允许拖动到的最大增益百分比（范围 100%–400%，默认 150%，步进 10%）。\n调低上限时，超出上限的滑块会自动回落。"),
+            _limitBox, _percentSign);
+
+        Tip(S.T(
+            "Headroom kept permanently while the app is running (0–12 dB, default 3.5 dB ≈ 150 %).\n" +
+            "Boosts within this headroom work immediately without rewriting Equalizer APO config.",
+            "Rezerva držená trvale za běhu aplikace (0–12 dB, výchozí 3,5 dB ≈ 150 %).\n" +
+            "Zesílení v tomto rozsahu funguje okamžitě bez přepisování konfigurace Equalizer APO.",
+            "程序运行时常驻预留的基础设备余量（范围 0–12 dB，默认 3.5 dB ≈ 150%）。\n" +
+            "在此范围内的音量放大可直接通过系统混音器瞬时完成，无需反复改写 Equalizer APO 配置文件。"),
+            _reserveLabel, _reserveBox, _reserveUnit);
+
+        Tip(S.T(
+            "Automatically ducks sudden loud sounds (explosions, gunshots, screams) so boosted apps stay under the loudness ceiling.",
+            "Automaticky stahuje náhlé hlasité zvuky (výstřely, rány), aby zesílené aplikace nepřelezly nastavený strop.",
+            "响度守护（防爆音，默认开启）：实时监测音频峰值，遇到突发强音（枪声、爆炸、尖叫等）时\n" +
+            "瞬时压低会话音量防止刺耳或削波，声音恢复平稳后再自动回升。"),
+            _watchdog);
+
+        Tip(S.T(
+            "Configure watchdog ceiling, lowest volume floor, attack/release speed, and transition curve shape.",
+            "Nastavení stropu hlídače, nejnižší hlasitosti, nájezdu, návratu a tvaru přechodu.",
+            "打开响度守护详细参数窗口，自定义响度上限、最低音量下限、压限响应时间、恢复时间及过渡曲线平滑度。"),
+            _tweakButton);
+
+        Tip(S.T(
+            "Draws the live perceived audio level right inside each gain slider track so you can see how close it gets to 100 % and the ceiling.",
+            "Kreslí živou úroveň zvuku přímo v dráze slideru, takže vidíš, jak blízko je ke 100 % a ke stropu hlídače.",
+            "勾选后在每个应用的增益滑块轨道内直接绘制实时听感电平条，\n方便直观对照 100% 原始刻度线与响度上限标记。"),
+            _peakOnSlider);
+
+        Tip(S.T(
+            "Switch UI language immediately (Simplified Chinese, English, Czech). Saved automatically.",
+            "Okamžité přepnutí jazyka rozhraní (čínština, angličtina, čeština). Ukládá se automaticky.",
+            "切换软件界面语言（简体中文 / English / Čeština），选择后立即生效并自动保存。"),
+            _languageLabel, _language);
+
+        Tip(S.T(
+            "Starts App Amplifier automatically in the background tray when you sign in to Windows (HKCU Run, no admin needed).",
+            "Spustí aplikaci automaticky na pozadí v oznamovací oblasti po přihlášení do Windows (HKCU Run, bez práv správce).",
+            "登录 Windows 时自动启动本程序并直接隐藏到右下角托盘（使用当前用户注册表 Run 项，无需管理员权限）。"),
+            _autostart);
+
+        Tip(S.T(
+            "Closing or minimizing the window hides it to the system tray instead of exiting, keeping volumes boosted and watched.\n" +
+            "Right-click the tray icon and choose Exit to quit completely.",
+            "Zavření nebo minimalizace schová okno do oznamovací oblasti, zesílení i hlídač běží dál.\n" +
+            "Úplné ukončení najdeš v nabídce ikony v oznamovací oblasti.",
+            "勾选后，点击窗口关闭（×）或最小化按钮时将隐藏到右下角系统托盘并在后台持续生效；\n" +
+            "如需彻底退出并还原会话音量，请右键托盘图标选择“退出”。"),
+            _background);
+
+        Tip(S.T(
+            "Adds a single Include line to Equalizer APO config.txt (backing it up first and keeping your EQ) and enables editor Instant mode.",
+            "Přidá řádek Include do config.txt (nejdřív udělá zálohu a tvůj EQ nechá být) a zapne okamžitý režim editoru.",
+            "自动将本程序接入 Equalizer APO 的 config.txt（修改前自动备份且不覆盖您原有的 EQ/前置放大），\n" +
+            "并自动开启 Equalizer APO 编辑器的即时生效模式（Instant mode）。"),
+            _setupButton);
+
+        Tip(S.T(
+            "Launches Equalizer APO Device Selector as administrator so you can tick the playback devices to amplify.",
+            "Spustí výběr zařízení Equalizer APO jako správce, kde zaškrtneš výstupy k zesílení.",
+            "以管理员权限启动 Equalizer APO 设备选择器（DeviceSelector），用于勾选要启用放大的耳机或扬声器。"),
+            _devicesButton);
+
+        Tip(S.T(
+            "Opens the step-by-step setup guide and checks Equalizer APO installation, config hook, and instant mode status.",
+            "Otevře průvodce krok za krokem a zkontroluje instalaci Equalizer APO, zapojení konfigurace a okamžitý režim.",
+            "打开分步设置向导，查看 Equalizer APO 安装、配置接入及即时生效模式的实时检查状态。"),
+            _guideButton);
+
+        Tip(S.T(
+            "Opens the official Equalizer APO download page on SourceForge in your browser.",
+            "Otevře v prohlížeči oficiální stránku ke stažení Equalizer APO na SourceForge.",
+            "在默认浏览器中打开 Equalizer APO 的官方 SourceForge 下载页面。"),
+            _downloadButton);
+
+        Tip(S.T(
+            "Resets every application's gain slider back to 100 % and unmutes all apps.",
+            "Vrátí zesílení všech aplikací zpět na 100 % a zruší ztlumení.",
+            "一键将列表中所有应用程序的增益恢复为 100%，并取消全部静音状态。"),
+            _resetButton);
+
+        Tip(S.T(
+            "Restores all app session volumes to 100 %, removes the Include line and ZesilovacAplikaci.txt from Equalizer APO, then exits.",
+            "Vrátí hlasitosti na 100 %, odebere řádek Include i soubor ZesilovacAplikaci.txt z Equalizer APO a ukončí aplikaci.",
+            "恢复所有应用会话音量为 100%，从 Equalizer APO 删除本程序添加的 Include 行与 ZesilovacAplikaci.txt，\n" +
+            "保留您自己的 EQ 配置并退出程序。"),
+            _removeButton);
     }
 
     private void OnLanguageChanged()
@@ -399,9 +549,8 @@ internal sealed class MainForm : Form
 
     private void SetupTray()
     {
-        try { _tray.Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath); }
-        catch { _tray.Icon = SystemIcons.Application; }
-
+        _trayIcon = AppIcons.CreateTrayIcon();
+        _tray.Icon = _trayIcon;
         _tray.Visible = true;
 
         // Jedno kliknuti staci. Pravym tlacitkem otevrit nabidku a teprve v ni
@@ -907,9 +1056,14 @@ internal sealed class MainForm : Form
         _refreshTimer.Stop();
         _meterTimer.Stop();
         _uiTimer.Stop();
+        _gcTimer.Stop();
         _store.Save();
         _tray.Visible = false;
+        _tray.Icon = null;
         _tray.Dispose();
+        _trayIcon?.Dispose();
+        _windowIcon?.Dispose();
+        _tips.Dispose();
         _engine.Dispose();
         base.OnFormClosing(e);
     }
