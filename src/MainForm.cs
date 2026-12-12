@@ -49,16 +49,16 @@ internal sealed class MainForm : Form
 
         _engine = new MixerEngine(_preamp);
 
-        Text = "App Amplifier";
+        Text = S.T("App Amplifier", "Zesilovač aplikací", "应用音量放大器");
         ClientSize = new Size(700, 640);
         MinimumSize = new Size(716, 520);
         StartPosition = FormStartPosition.CenterScreen;
-        Font = new Font("Segoe UI", 9f);
+        Font = new Font("Microsoft YaHei UI", 9f);
 
         var header = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = Color.FromArgb(248, 248, 248) };
-        _status.SetBounds(12, 8, 660, 18);
+        _status.SetBounds(12, 8, 668, 20);
         _status.Font = new Font(Font, FontStyle.Bold);
-        _hint.SetBounds(12, 28, 660, 24);
+        _hint.SetBounds(12, 30, 668, 22);
         _hint.ForeColor = Color.FromArgb(90, 90, 90);
         header.Controls.Add(_status);
         header.Controls.Add(_hint);
@@ -141,7 +141,7 @@ internal sealed class MainForm : Form
         _columns.Height = 22;
         _columns.BackColor = Color.FromArgb(245, 245, 245);
 
-        var small = new Font("Segoe UI", 8f, FontStyle.Bold);
+        var small = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold);
         var color = Color.FromArgb(115, 115, 115);
 
         Label Column(int left, int width, ContentAlignment align) => new()
@@ -155,7 +155,7 @@ internal sealed class MainForm : Form
         _colApp = Column(52, 200, ContentAlignment.MiddleLeft);
         _colGain = Column(260, 220, ContentAlignment.MiddleCenter);
         _colMute = Column(486, 86, ContentAlignment.MiddleRight);
-        _colGuard = Column(AppRow.WatchdogX - 6, 60, ContentAlignment.MiddleCenter);
+        _colGuard = Column(AppRow.WatchdogX - 10, 68, ContentAlignment.MiddleCenter);
 
         _columns.Controls.AddRange(new Control[] { _colApp, _colGain, _colMute, _colGuard });
         _columns.Paint += (_, e) =>
@@ -260,8 +260,13 @@ internal sealed class MainForm : Form
         _languageLabel = new Label { Left = 344, Top = 80, Width = 72 };
         _language.SetBounds(420, 76, 126, 24);
         _language.DropDownStyle = ComboBoxStyle.DropDownList;
-        _language.Items.AddRange(new object[] { "English", "Čeština" });
-        _language.SelectedIndex = S.Current == Lang.Czech ? 1 : 0;
+        _language.Items.AddRange(new object[] { "简体中文", "English", "Čeština" });
+        _language.SelectedIndex = S.Current switch
+        {
+            Lang.Chinese => 0,
+            Lang.Czech => 2,
+            _ => 1,
+        };
         _language.SelectedIndexChanged += (_, _) => OnLanguageChanged();
 
         // --- radek 4: chovani aplikace -------------------------------------
@@ -269,7 +274,7 @@ internal sealed class MainForm : Form
         _autostart.SetBounds(ContentX, 110, 152, 20);
         _autostart.CheckedChanged += (_, _) => OnAutostartToggled();
 
-        _background.SetBounds(274, 110, 200, 20);
+        _background.SetBounds(274, 110, 220, 20);
         _background.CheckedChanged += (_, _) =>
         {
             if (!_loading) _store.BackgroundOn = _background.Checked;
@@ -313,7 +318,7 @@ internal sealed class MainForm : Form
         _removeButton = new Button { Width = 190, Height = 26 };
         _removeButton.Click += (_, _) => RemoveConfig();
 
-        _resetButton = new Button { Width = 120, Height = 26, Margin = new Padding(0, 0, 8, 0) };
+        _resetButton = new Button { Width = 132, Height = 26, Margin = new Padding(0, 0, 8, 0) };
         _resetButton.Click += (_, _) => ResetAll();
 
         actions.Controls.Add(_removeButton);
@@ -338,46 +343,52 @@ internal sealed class MainForm : Form
     /// </summary>
     private void ApplyTexts()
     {
-        Text = S.T("App Amplifier", "Zesilovač aplikací");
+        Text = S.T("App Amplifier", "Zesilovač aplikací", "应用音量放大器");
 
-        _capSound.Text = S.T("Sound", "Zvuk");
-        _capWatchdog.Text = S.T("Watchdog", "Hlídač");
-        _capDisplay.Text = S.T("Display", "Zobrazení");
-        _capApp.Text = S.T("App", "Aplikace");
+        _capSound.Text = S.T("Sound", "Zvuk", "音频");
+        _capWatchdog.Text = S.T("Watchdog", "Hlídač", "响度守护");
+        _capDisplay.Text = S.T("Display", "Zobrazení", "显示");
+        _capApp.Text = S.T("App", "Aplikace", "应用");
         _capApo.Text = "Equalizer APO";
 
-        _protect.Text = S.T("Volume protection", "Ochrana hlasitosti");
-        _reserveLabel.Text = S.T("Base headroom", "Základní rezerva");
-        _watchdog.Text = S.T("Loud sound watchdog", "Hlídač hlasitých zvuků");
-        _tweakButton.Text = S.T("Tweaks…", "Tweaky…");
-        _peakOnSlider.Text = S.T("Level meter on the slider", "Ukazatel hlasitosti na slideru");
-        _languageLabel.Text = S.T("Language", "Jazyk");
-        _autostart.Text = S.T("Start with Windows", "Spouštět s Windows");
-        _background.Text = S.T("Closing keeps it running", "Zavřením běžet na pozadí");
+        _protect.Text = S.T("Volume protection", "Ochrana hlasitosti", "音量上限保护");
+        _reserveLabel.Text = S.T("Base headroom", "Základní rezerva", "基础余量");
+        _watchdog.Text = S.T("Loud sound watchdog", "Hlídač hlasitých zvuků", "响度守护（防爆音）");
+        _tweakButton.Text = S.T("Tweaks…", "Tweaky…", "详细调节…");
+        _peakOnSlider.Text = S.T("Level meter on the slider", "Ukazatel hlasitosti na slideru", "在滑块上显示电平表");
+        _languageLabel.Text = S.T("Language", "Jazyk", "语言");
+        _autostart.Text = S.T("Start with Windows", "Spouštět s Windows", "开机自动启动");
+        _background.Text = S.T("Closing keeps it running", "Zavřením běžet na pozadí", "关闭窗口时最小化到托盘");
 
-        _setupButton.Text = S.T("Set up", "Nastavit");
-        _devicesButton.Text = S.T("Devices…", "Zařízení…");
-        _guideButton.Text = S.T("Guide", "Návod");
-        _downloadButton.Text = S.T("Download APO", "Stáhnout APO");
-        _resetButton.Text = S.T("All to 100 %", "Vše na 100 %");
-        _removeButton.Text = S.T("Remove from Equalizer APO", "Odebrat z Equalizer APO");
+        _setupButton.Text = S.T("Set up", "Nastavit", "一键配置");
+        _devicesButton.Text = S.T("Devices…", "Zařízení…", "音频设备…");
+        _guideButton.Text = S.T("Guide", "Návod", "使用向导");
+        _downloadButton.Text = S.T("Download APO", "Stáhnout APO", "下载 APO");
+        _resetButton.Text = S.T("All to 100 %", "Vše na 100 %", "全部重置为 100%");
+        _removeButton.Text = S.T("Remove from Equalizer APO", "Odebrat z Equalizer APO", "从 Equalizer APO 移除");
 
-        _colApp.Text = S.T("Application", "Aplikace");
-        _colGain.Text = S.T("Gain", "Zesílení");
-        _colMute.Text = S.T("Volume · mute", "Hlasitost · ztlumení");
-        _colGuard.Text = S.T("Watchdog", "Hlídač");
+        _colApp.Text = S.T("Application", "Aplikace", "应用程序");
+        _colGain.Text = S.T("Gain", "Zesílení", "增益");
+        _colMute.Text = S.T("Volume · mute", "Hlasitost · ztlumení", "音量 · 静音");
+        _colGuard.Text = S.T("Watchdog", "Hlídač", "响度守护");
 
         _tray.Text = Text;
-        _trayShow.Text = S.T("Show", "Zobrazit");
+        _trayShow.Text = S.T("Show", "Zobrazit", "显示主窗口");
         _trayReset.Text = _resetButton.Text;
-        _trayExit.Text = S.T("Exit", "Ukončit");
+        _trayExit.Text = S.T("Exit", "Ukončit", "退出");
 
+        foreach (var row in _rows.Values) row.RefreshLanguage();
         UpdateStatus();
     }
 
     private void OnLanguageChanged()
     {
-        S.Current = _language.SelectedIndex == 1 ? Lang.Czech : Lang.English;
+        S.Current = _language.SelectedIndex switch
+        {
+            0 => Lang.Chinese,
+            2 => Lang.Czech,
+            _ => Lang.English,
+        };
         if (!_loading)
         {
             _store.Language = S.Current;
@@ -430,7 +441,8 @@ internal sealed class MainForm : Form
         {
             _tray.ShowBalloonTip(4000, Text,
                 reason + " " + S.T("It keeps running in the background and volumes stay watched.",
-                                   "Běží dál na pozadí, hlasitosti se hlídají."),
+                                   "Běží dál na pozadí, hlasitosti se hlídají.",
+                                   "程序将在后台继续运行并持续守护各应用音量。"),
                 ToolTipIcon.Info);
             _store.TrayHintShown = true;
         }
@@ -508,7 +520,11 @@ internal sealed class MainForm : Form
                     "Equalizer APO nebylo nalezeno.\n\n" +
                     "Bez něj nelze jít nad 100 % bez přidané latence — aplikace poběží " +
                     "v poměrovém režimu: ostatní aplikace se ztlumí a o rozdíl si musíš " +
-                    "sám zvýšit hlavní hlasitost.\n\nOtevřít stránku ke stažení?"),
+                    "sám zvýšit hlavní hlasitost.\n\nOtevřít stránku ke stažení?",
+                    "未检测到 Equalizer APO。\n\n" +
+                    "缺少它时，本程序无法在不引入额外延迟的情况下将单应用音量放大到 100% 以上 —— " +
+                    "程序将以“比例模式”运行：其他应用的音量会被压低，您需要自行调高系统主音量以补足差值。\n\n" +
+                    "是否立即打开 Equalizer APO 官方下载页面？"),
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
 
             if (answer == DialogResult.Yes) OpenUrl(PreampBackend.DownloadUrl);
@@ -516,7 +532,8 @@ internal sealed class MainForm : Form
         else if (!_preamp.EnsureIncluded(out string problem))
         {
             Warn(S.T("Could not write to the Equalizer APO configuration:\n",
-                     "Nepodařilo se zapsat do konfigurace Equalizer APO:\n") + problem);
+                     "Nepodařilo se zapsat do konfigurace Equalizer APO:\n",
+                     "无法写入 Equalizer APO 配置文件：\n") + problem);
         }
 
         Autostart.RefreshPathIfEnabled();
@@ -545,7 +562,8 @@ internal sealed class MainForm : Form
         if (!_preamp.IsAvailable)
         {
             Warn(S.T("Equalizer APO is not installed. Use the Download button first.",
-                     "Equalizer APO není nainstalované. Použij nejdřív tlačítko Stáhnout."));
+                     "Equalizer APO není nainstalované. Použij nejdřív tlačítko Stáhnout.",
+                     "尚未安装 Equalizer APO，请先点击“下载 APO”按钮安装。"));
             return;
         }
 
@@ -554,12 +572,14 @@ internal sealed class MainForm : Form
         if (_preamp.EnsureIncluded(out string problem))
         {
             report.AppendLine(S.T("• Amplifier hooked into config.txt (your own EQ and preamp kept).",
-                                  "• Zesilovač zapojen do config.txt (tvůj EQ i preamp zůstávají)."));
+                                  "• Zesilovač zapojen do config.txt (tvůj EQ i preamp zůstávají).",
+                                  "• 已将本程序接入 config.txt（您原有的 EQ 与前置放大配置已保留）。"));
         }
         else
         {
             report.AppendLine(S.T("• Could not write to config.txt: ",
-                                  "• Nepodařilo se zapsat do config.txt: ") + problem);
+                                  "• Nepodařilo se zapsat do config.txt: ",
+                                  "• 写入 config.txt 失败：") + problem);
         }
 
         if (PreampBackend.SetEditorInstantMode(out string regProblem))
@@ -567,12 +587,14 @@ internal sealed class MainForm : Form
             report.AppendLine(S.T("• Instant mode turned on — the editor now applies and saves changes " +
                                   "as you type. If the editor is open, restart it.",
                                   "• Okamžitý režim zapnut — editor teď ukládá a promítá změny hned " +
-                                  "při psaní. Pokud je editor otevřený, spusť ho znovu."));
+                                  "při psaní. Pokud je editor otevřený, spusť ho znovu.",
+                                  "• 已开启编辑器即时生效模式（Instant mode）—— 编辑修改时将实时保存并生效。如编辑器正处于打开状态，请重启编辑器。"));
         }
         else
         {
             report.AppendLine(S.T("• Could not turn on instant mode: ",
-                                  "• Nepodařilo se zapnout okamžitý režim: ") + regProblem);
+                                  "• Nepodařilo se zapnout okamžitý režim: ",
+                                  "• 开启即时生效模式失败：") + regProblem);
         }
 
         if (!_preamp.CanWrite())
@@ -580,7 +602,8 @@ internal sealed class MainForm : Form
             report.AppendLine(S.T("• Warning: the config folder is not writable. Run the app as " +
                                   "administrator, or reinstall Equalizer APO into a writable folder.",
                                   "• Pozor: do složky s konfigurací nejde zapisovat. Spusť aplikaci " +
-                                  "jako správce, nebo Equalizer APO přeinstaluj do zapisovatelné složky."));
+                                  "jako správce, nebo Equalizer APO přeinstaluj do zapisovatelné složky.",
+                                  "• 警告：配置目录没有写入权限。请以管理员身份运行本程序，或将 Equalizer APO 重新安装到可写目录。"));
         }
 
         report.AppendLine();
@@ -589,7 +612,8 @@ internal sealed class MainForm : Form
                               "not ticked.",
                               "Zbývá udělat ručně: zaškrtnout výstup, který chceš zesilovat " +
                               "(tlačítko Zařízení…) — na nezaškrtnutých zařízeních Equalizer APO " +
-                              "nedělá nic."));
+                              "nedělá nic.",
+                              "还需手动完成一步：点击“音频设备…”按钮并勾选您要放大的输出设备 —— Equalizer APO 对未勾选的设备不会生效。"));
 
         _engine.Apply();
         UpdateStatus();
@@ -638,7 +662,8 @@ internal sealed class MainForm : Form
         if (!Autostart.Set(_autostart.Checked, out string problem))
         {
             Warn(S.T("Could not change the Windows startup entry:\n",
-                     "Nepodařilo se změnit spouštění s Windows:\n") + problem);
+                     "Nepodařilo se změnit spouštění s Windows:\n",
+                     "无法修改 Windows 开机自启设置：\n") + problem);
             _loading = true;
             _autostart.Checked = Autostart.IsEnabled;
             _loading = false;
@@ -710,7 +735,10 @@ internal sealed class MainForm : Form
                     "In headphones that can be unpleasantly loud and loud material starts to clip.",
                     $"Vypnout ochranu hlasitosti?\n\n" +
                     $"Slidery pak půjdou až na {MixerEngine.MaxGainPercent} % (+{db:0.0} dB). " +
-                    "Ve sluchátkách to může být nepříjemně hlasité a hlasitý materiál začne ořezávat."),
+                    "Ve sluchátkách to může být nepříjemně hlasité a hlasitý materiál začne ořezávat.",
+                    $"确定关闭音量上限保护吗？\n\n" +
+                    $"关闭后，滑块上限将放开至 {MixerEngine.MaxGainPercent}% (+{db:0.0} dB)。" +
+                    "佩戴耳机时可能造成刺耳过响，高电平音频也可能发生削波失真。"),
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2);
 
@@ -774,9 +802,11 @@ internal sealed class MainForm : Form
         if (!_preamp.IsAvailable)
         {
             _status.Text = S.T($"Ratio mode — headroom needed {headroomPct} % ({totalDb:0.0} dB)",
-                               $"Poměrový režim — potřebná rezerva {headroomPct} % ({totalDb:0.0} dB)");
+                               $"Poměrový režim — potřebná rezerva {headroomPct} % ({totalDb:0.0} dB)",
+                               $"比例模式 — 所需余量 {headroomPct}% ({totalDb:0.0} dB)");
             _hint.Text = S.T("Equalizer APO is missing. Raise your master or headphone volume by that much.",
-                             "Equalizer APO chybí. Zvyš si o tolik hlavní hlasitost nebo hlasitost na sluchátkách.");
+                             "Equalizer APO chybí. Zvyš si o tolik hlavní hlasitost nebo hlasitost na sluchátkách.",
+                             "未检测到 Equalizer APO。请手动相应调高系统主音量或耳机音量。");
             return;
         }
 
@@ -784,14 +814,18 @@ internal sealed class MainForm : Form
             $"Device headroom {headroomPct} %  ({totalDb:0.0} dB)  •  " +
             $"your preamp {_preamp.ExternalDb:0.0} dB + app {_preamp.OwnDb:0.0} dB",
             $"Rezerva zařízení {headroomPct} %  ({totalDb:0.0} dB)  •  " +
-            $"tvůj preamp {_preamp.ExternalDb:0.0} dB + aplikace {_preamp.OwnDb:0.0} dB");
+            $"tvůj preamp {_preamp.ExternalDb:0.0} dB + aplikace {_preamp.OwnDb:0.0} dB",
+            $"设备余量 {headroomPct}% ({totalDb:0.0} dB)  •  " +
+            $"用户前置放大 {_preamp.ExternalDb:0.0} dB + 本程序 {_preamp.OwnDb:0.0} dB");
 
         int reservePct = (int)Math.Round(PreampBackend.DbToGain(_store.BaseHeadroomDb) * 100);
         _hint.Text = _preamp.OwnDb > 0.1
             ? S.T($"The app holds {reservePct} % headroom itself and writes the difference above it. Latency stays zero.",
-                  $"Rezerva {reservePct} % drží aplikace sama; nad ni si dopisuje rozdíl. Latence zůstává nulová.")
+                  $"Rezerva {reservePct} % drží aplikace sama; nad ni si dopisuje rozdíl. Latence zůstává nulová.",
+                  $"本程序自动保持 {reservePct}% 基础余量，超出部分实时写入差值，保持零额外延迟。")
             : S.T($"Your own preamp already covers the {reservePct} % headroom, the app adds nothing yet.",
-                  $"Rezervu {reservePct} % pokrývá tvůj vlastní preamp, aplikace zatím nic nepřidává.");
+                  $"Rezervu {reservePct} % pokrývá tvůj vlastní preamp, aplikace zatím nic nepřidává.",
+                  $"您原有的前置放大已覆盖 {reservePct}% 基础余量，本程序暂无需额外增益。");
     }
 
     private void ResetAll()
@@ -810,7 +844,10 @@ internal sealed class MainForm : Form
                 "Your own preamp and EQ stay. The app will then close.",
                 "Odebrat zásah do Equalizer APO?\n\n" +
                 "Z config.txt se smaže řádek Include a smaže se soubor ZesilovacAplikaci.txt. " +
-                "Tvůj vlastní preamp a EQ zůstanou. Aplikace se poté ukončí."),
+                "Tvůj vlastní preamp a EQ zůstanou. Aplikace se poté ukončí.",
+                "确定移除对 Equalizer APO 所做的配置吗？\n\n" +
+                "将从 config.txt 中删除对应的 Include 行并移除 ZesilovacAplikaci.txt 文件。" +
+                "您原有的前置放大与 EQ 设置不受影响，随后本程序将退出。"),
             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (answer != DialogResult.Yes) return;
 
@@ -862,7 +899,7 @@ internal sealed class MainForm : Form
         if (!_exiting && _background.Checked && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
-            HideToTray(S.T("The amplifier stayed running.", "Zesilovač zůstal spuštěný."));
+            HideToTray(S.T("The amplifier stayed running.", "Zesilovač zůstal spuštěný.", "应用音量放大器已最小化至系统托盘。"));
             _store.Save();
             return;
         }
@@ -889,7 +926,7 @@ internal sealed class MainForm : Form
 
         if (WindowState == FormWindowState.Minimized && _background.Checked)
         {
-            HideToTray(S.T("The amplifier keeps running.", "Zesilovač běží dál."));
+            HideToTray(S.T("The amplifier keeps running.", "Zesilovač běží dál.", "应用音量放大器继续在后台运行。"));
             return;
         }
 
@@ -931,11 +968,29 @@ internal sealed class GainStore
         set { _values[LimitKey] = Math.Clamp(value, 100, MixerEngine.MaxGainPercent); _dirty = true; }
     }
 
-    /// <summary>Jazyk rozhrani. Vychozi je anglictina.</summary>
+    /// <summary>界面语言。默认使用简体中文，兼容保留已有的英文/捷克语配置。</summary>
     public Lang Language
     {
-        get => _values.TryGetValue(LanguageKey, out double v) && v == 1 ? Lang.Czech : Lang.English;
-        set { _values[LanguageKey] = value == Lang.Czech ? 1 : 0; _dirty = true; }
+        get
+        {
+            if (!_values.TryGetValue(LanguageKey, out double v)) return Lang.Chinese;
+            return (int)v switch
+            {
+                0 => Lang.English,
+                1 => Lang.Czech,
+                _ => Lang.Chinese,
+            };
+        }
+        set
+        {
+            _values[LanguageKey] = value switch
+            {
+                Lang.English => 0,
+                Lang.Czech => 1,
+                _ => 2,
+            };
+            _dirty = true;
+        }
     }
 
     /// <summary>Ochrana hlasitosti. Vychozi je zapnuta.</summary>

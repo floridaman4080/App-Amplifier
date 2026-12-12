@@ -113,10 +113,22 @@ internal sealed class PreampBackend
     private bool LaunchTool(string exeName, bool elevated, out string problem)
     {
         problem = null;
-        if (_installDir == null) { problem = "Equalizer APO not found."; return false; }
+        if (_installDir == null)
+        {
+            problem = S.T("Equalizer APO not found.",
+                          "Equalizer APO nebylo nalezeno.",
+                          "未找到 Equalizer APO。");
+            return false;
+        }
 
         var exe = Path.Combine(_installDir, exeName);
-        if (!File.Exists(exe)) { problem = exe + " not found."; return false; }
+        if (!File.Exists(exe))
+        {
+            problem = S.T(exe + " not found.",
+                          exe + " nebylo nalezeno.",
+                          "未找到文件：" + exe);
+            return false;
+        }
 
         try
         {
@@ -301,7 +313,13 @@ internal sealed class PreampBackend
     public bool EnsureIncluded(out string problem)
     {
         problem = null;
-        if (!IsAvailable) { problem = S.T("Equalizer APO was not found.", "Equalizer APO nebylo nalezeno."); return false; }
+        if (!IsAvailable)
+        {
+            problem = S.T("Equalizer APO was not found.",
+                          "Equalizer APO nebylo nalezeno.",
+                          "未找到 Equalizer APO。");
+            return false;
+        }
 
         try
         {

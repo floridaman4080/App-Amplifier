@@ -1,16 +1,20 @@
 namespace ZesilovacAplikaci;
 
-internal enum Lang { English, Czech }
+internal enum Lang { Chinese, English, Czech }
 
 /// <summary>
-/// Preklady rozhrani. Oba jazyky se pisou primo na miste pouziti - pri dvou
-/// jazycich je to citelnejsi nez tabulka klicu nekde stranou a nemuze se stat,
-/// ze se prida text a preklad se zapomene.
+/// 界面多语言翻译。各语言文本直接写在调用处，便于对照且不易遗漏。
+/// 默认使用简体中文，可在设置中切换为英文或捷克语。
 /// </summary>
 internal static class S
 {
-    /// <summary>Vychozi je anglictina; cestina se prepina v nastaveni.</summary>
-    public static Lang Current { get; set; } = Lang.English;
+    /// <summary>默认使用简体中文，可在设置中切换为英文或捷克语。</summary>
+    public static Lang Current { get; set; } = Lang.Chinese;
 
-    public static string T(string en, string cs) => Current == Lang.Czech ? cs : en;
+    public static string T(string en, string cs, string zh) => Current switch
+    {
+        Lang.Czech => cs,
+        Lang.English => en,
+        _ => zh,
+    };
 }

@@ -13,8 +13,14 @@ internal static class Program
         using var single = new Mutex(true, @"Local\ZesilovacAplikaci", out bool first);
         if (!first)
         {
-            MessageBox.Show("App Amplifier is already running.",
-                "App Amplifier",
+            var store = new GainStore();
+            store.Load();
+            S.Current = store.Language;
+            MessageBox.Show(
+                S.T("App Amplifier is already running.",
+                    "Zesilovač aplikací již běží.",
+                    "应用音量放大器已在运行中。"),
+                S.T("App Amplifier", "Zesilovač aplikací", "应用音量放大器"),
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -31,8 +37,10 @@ internal static class Program
         Application.ThreadException += (_, e) =>
         {
             SafeRestore(form);
-            MessageBox.Show(S.T("Unexpected error:\n\n", "Neočekávaná chyba:\n\n") + e.Exception.Message,
-                "App Amplifier", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(
+                S.T("Unexpected error:\n\n", "Neočekávaná chyba:\n\n", "发生意外错误：\n\n") + e.Exception.Message,
+                S.T("App Amplifier", "Zesilovač aplikací", "应用音量放大器"),
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
         };
 
         Application.Run(form);

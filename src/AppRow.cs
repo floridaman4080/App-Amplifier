@@ -86,14 +86,12 @@ internal sealed class AppRow : UserControl
 
         _mute.SetBounds(544, 16, 28, 24);
         _mute.FlatStyle = FlatStyle.Flat;
-        _mute.Text = "M";
         _mute.Click += (_, _) =>
         {
             Entry.Muted = !Entry.Muted;
             UpdateMuteVisual();
             MuteChanged?.Invoke(Entry, Entry.Muted);
         };
-        Tips.SetToolTip(_mute, S.T("Mute this app", "Ztlumit aplikaci"));
 
         // Sila hlidace jen pro tuhle aplikaci. U her je stahovani vitane,
         // u hudby nebo hlasovych hovoru spis prekazi - proto se da ubrat.
@@ -112,7 +110,21 @@ internal sealed class AppRow : UserControl
         Controls.AddRange(new Control[] { _icon, _name, _meter, _slider, _percent, _mute, _watchdog });
         UpdatePercentLabel();
         UpdateMuteVisual();
+        RefreshLanguage();
+    }
+
+    /// <summary>切换语言时即时刷新行内的文本与悬浮提示。</summary>
+    public void RefreshLanguage()
+    {
+        if (Entry.IsSystemSounds)
+        {
+            Entry.DisplayName = S.T("System sounds", "Systémové zvuky", "系统声音");
+            _name.Text = Entry.DisplayName;
+        }
+        _mute.Text = S.T("M", "M", "静");
+        Tips.SetToolTip(_mute, S.T("Mute this app", "Ztlumit aplikaci", "静音此应用"));
         UpdateWatchdogVisual();
+        _slider.RefreshLanguage();
     }
 
     private void ShowStrengthMenu()
@@ -224,9 +236,11 @@ internal sealed class AppRow : UserControl
 
         Tips.SetToolTip(_watchdog, pct == 0
             ? S.T("Loudness watchdog ignores this app. Click to change.",
-                  "Hlídač hlasitých zvuků tuhle aplikaci neřeší. Klikni pro změnu.")
+                  "Hlídač hlasitých zvuků tuhle aplikaci neřeší. Klikni pro změnu.",
+                  "响度守护已忽略此应用，点击可更改。")
             : S.T($"Watchdog strength for this app: {pct} %. Click to change.",
-                  $"Síla hlídače u této aplikace: {pct} %. Klikni pro změnu."));
+                  $"Síla hlídače u této aplikace: {pct} %. Klikni pro změnu.",
+                  $"此应用的响度守护强度：{pct}%，点击可更改。"));
     }
 
     /// <summary>Kdyz je hlidac vypnuty globalne, nema sila u aplikace co delat.</summary>

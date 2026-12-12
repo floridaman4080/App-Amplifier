@@ -309,7 +309,7 @@ internal sealed class MixerEngine : IDisposable
                 Key = key,
                 ExePath = exePath,
                 IsSystemSounds = isSystem,
-                DisplayName = isSystem ? S.T("System sounds", "Systémové zvuky") : FriendlyName(ctl2, exePath, pid),
+                DisplayName = isSystem ? S.T("System sounds", "Systémové zvuky", "系统声音") : FriendlyName(ctl2, exePath, pid),
                 Icon = isSystem ? null : GetIcon(exePath),
             };
             _apps[key] = app;

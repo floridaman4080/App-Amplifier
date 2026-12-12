@@ -259,7 +259,7 @@ internal sealed class GainSlider : Control
         if (winWhole != _winLabelValue || _winLabel == null)
         {
             _winLabelValue = winWhole;
-            _winLabel = $"Win {winWhole} %";
+            _winLabel = S.T($"Win {winWhole} %", $"Win {winWhole} %", $"系统 {winWhole}%");
             _winLabelSize = g.MeasureString(_winLabel, _smallFont);
         }
         g.DrawString(_winLabel, _smallFont, WinLabelBrush,
@@ -286,6 +286,13 @@ internal sealed class GainSlider : Control
         g.DrawEllipse(boosted ? BoostPen : NormalPen, handle);
 
         if (Focused) g.DrawEllipse(FocusPen, Rectangle.Inflate(handle, 3, 3));
+    }
+
+    /// <summary>切换语言时清空缓存标签并触发重绘。</summary>
+    public void RefreshLanguage()
+    {
+        _winLabel = null;
+        Invalidate();
     }
 
     protected override void OnFontChanged(EventArgs e)

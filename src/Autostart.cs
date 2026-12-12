@@ -37,7 +37,13 @@ internal static class Autostart
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey(RunKey, writable: true);
-            if (key == null) { problem = S.T("The Windows Run key could not be opened.", "Klíč Run nelze otevřít."); return false; }
+            if (key == null)
+            {
+                problem = S.T("The Windows Run key could not be opened.",
+                              "Klíč Run nelze otevřít.",
+                              "无法打开 Windows 开机启动注册表项（Run）。");
+                return false;
+            }
 
             if (enabled) key.SetValue(ValueName, CommandLine, RegistryValueKind.String);
             else key.DeleteValue(ValueName, throwOnMissingValue: false);
