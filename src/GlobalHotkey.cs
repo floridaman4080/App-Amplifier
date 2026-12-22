@@ -91,31 +91,67 @@ internal readonly struct HotkeySpec : IEquatable<HotkeySpec>
 }
 
 /// <summary>
-/// 封装 Win32 RegisterHotKey / UnregisterHotKey，支持零后台开销的全局快捷键唤起。
+/// 使用独立隐藏消息窗口（NativeWindow）承载 Win32 RegisterHotKey。
+/// 这样无论主窗体因 ShowInTaskbar / TopMost / Hide 触发多少次 HWND 重建，
+/// 全局快捷键句柄都永远稳定不丢失。
 /// </summary>
 internal sealed class GlobalHotkeyManager : IDisposable
 {
     public const int ToggleWindowId = 0x5A01;
 
-    private IntPtr _hwnd;
+    private sealed class HotkeyWindow : NativeWindow, IDisposable
+    {
+        public event Action Pressed;
+
+        public HotkeyWindow()
+        {
+            CreateHandle(new CreateParams());
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == ToggleWindowId)
+            {
+                Pressed?.Invoke();
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        public void Dispose()
+        {
+            if (Handle != IntPtr.Zero) DestroyHandle();
+        }
+    }
+
+    private HotkeyWindow _window;
     private bool _registered;
+
+    public event Action HotkeyPressed;
 
     public HotkeySpec Current { get; private set; } = HotkeySpec.Empty;
     public HotkeyStatus Status { get; private set; } = HotkeyStatus.None;
 
-    public bool Apply(IntPtr hwnd, HotkeySpec spec)
+    private void EnsureWindow()
+    {
+        if (_window != null) return;
+        _window = new HotkeyWindow();
+        _window.Pressed += () => HotkeyPressed?.Invoke();
+    }
+
+    public bool Apply(HotkeySpec spec)
     {
         Unregister();
-        _hwnd = hwnd;
         Current = spec;
 
-        if (spec.IsEmpty || hwnd == IntPtr.Zero)
+        if (spec.IsEmpty)
         {
             Status = HotkeyStatus.None;
             return true;
         }
 
-        if (NativeMethods.RegisterHotKey(hwnd, ToggleWindowId,
+        EnsureWindow();
+        if (NativeMethods.RegisterHotKey(_window.Handle, ToggleWindowId,
                 spec.Modifiers | NativeMethods.MOD_NOREPEAT, (uint)spec.Key))
         {
             _registered = true;
@@ -129,13 +165,18 @@ internal sealed class GlobalHotkeyManager : IDisposable
 
     public void Unregister()
     {
-        if (_registered && _hwnd != IntPtr.Zero)
+        if (_registered && _window != null && _window.Handle != IntPtr.Zero)
         {
-            try { NativeMethods.UnregisterHotKey(_hwnd, ToggleWindowId); } catch { }
+            try { NativeMethods.UnregisterHotKey(_window.Handle, ToggleWindowId); } catch { }
         }
         _registered = false;
         Status = HotkeyStatus.None;
     }
 
-    public void Dispose() => Unregister();
+    public void Dispose()
+    {
+        Unregister();
+        _window?.Dispose();
+        _window = null;
+    }
 }

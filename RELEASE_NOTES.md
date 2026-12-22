@@ -1,5 +1,10 @@
 # 更新日志（Release Notes）
 
+## v1.1.1-zh
+
+- **彻底修复全局快捷键隐藏一次后失效的问题**：改用独立隐藏原生消息窗口（`NativeWindow`）专门承载 Win32 `RegisterHotKey`，避免主窗体因 `ShowInTaskbar` 切换触发底层 `HWND` 重建而导致系统自动注销热键。
+- **优化后台唤醒置顶可靠性**：改用 `GetForegroundWindow()` 精确判断前台状态，并在快捷键呼出时采用 `TopMost` 瞬切 + `SetForegroundWindow` 确保从任意应用或托盘后台稳定弹至最前。
+
 ## v1.1.0-zh
 
 - **全新现代化 Fluent 卡片界面重塑**：

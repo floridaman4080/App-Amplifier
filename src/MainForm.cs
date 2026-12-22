@@ -105,6 +105,7 @@ internal sealed class MainForm : Form
         Controls.Add(_header);
 
         SetupTray();
+        _hotkeyManager.HotkeyPressed += ToggleWindowFromHotkey;
         ApplyTexts();
         UpdateResponsiveLayout();
 
@@ -638,7 +639,7 @@ internal sealed class MainForm : Form
             "Zatím nebyla nalezena žádná aplikace se zvukem.\nSpusť zvuk v libovolném programu nebo hře a objeví se tady automaticky.",
             "当前没有检测到正在输出音频的应用程序。\n播放音乐、视频或启动游戏后，应用卡片将自动显示在此处。");
 
-        _versionLabel.Text = S.T("App Amplifier v1.1.0-zh", "Zesilovač aplikací v1.1.0-zh", "应用音量放大器 v1.1.0-zh");
+        _versionLabel.Text = S.T("App Amplifier v1.1.1-zh", "Zesilovač aplikací v1.1.1-zh", "应用音量放大器 v1.1.1-zh");
 
         _tray.Text = Text;
         _trayShow.Text = S.T("Show", "Zobrazit", "显示主窗口");
@@ -820,7 +821,7 @@ internal sealed class MainForm : Form
     private void OnHotkeyChanged()
     {
         var spec = _hotkeyBox.Hotkey;
-        _hotkeyManager.Apply(Handle, spec);
+        _hotkeyManager.Apply(spec);
         if (!_loading)
         {
             _store.ToggleHotkey = spec;
@@ -868,7 +869,8 @@ internal sealed class MainForm : Form
 
     private void ToggleWindowFromHotkey()
     {
-        bool visibleOnFront = Visible && WindowState != FormWindowState.Minimized && Form.ActiveForm == this;
+        bool visibleOnFront = Visible && WindowState != FormWindowState.Minimized &&
+                              NativeMethods.GetForegroundWindow() == Handle;
         if (visibleOnFront)
         {
             if (_background.Checked)
@@ -884,7 +886,16 @@ internal sealed class MainForm : Form
         }
 
         ShowFromTray();
-        try { NativeMethods.SetForegroundWindow(Handle); } catch { }
+        try
+        {
+            // 通过瞬切 TopMost + SetForegroundWindow 确保从后台或其他应用中稳定置顶弹出
+            TopMost = true;
+            TopMost = false;
+            BringToFront();
+            Activate();
+            NativeMethods.SetForegroundWindow(Handle);
+        }
+        catch { }
     }
 
     private void UpdateApoBadges()
@@ -1022,7 +1033,7 @@ internal sealed class MainForm : Form
         _autostart.Checked = Autostart.IsEnabled;
         _engine.WatchdogEnabled = _watchdog.Checked;
         _hotkeyBox.Hotkey = _store.ToggleHotkey;
-        _hotkeyManager.Apply(Handle, _store.ToggleHotkey);
+        _hotkeyManager.Apply(_store.ToggleHotkey);
         SyncRememberedHeadroom();
         ApplyWatchdogSettings();
         _loading = false;
@@ -1448,11 +1459,6 @@ internal sealed class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == GlobalHotkeyManager.ToggleWindowId)
-        {
-            ToggleWindowFromHotkey();
-            return;
-        }
         if (m.Msg is WM_QUERYENDSESSION or WM_ENDSESSION) PrepareForShutdown();
         base.WndProc(ref m);
     }
