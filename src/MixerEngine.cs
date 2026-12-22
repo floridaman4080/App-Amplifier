@@ -166,6 +166,15 @@ internal sealed class MixerEngine : IDisposable
     /// </summary>
     public double BaseHeadroomDb { get; set; } = 3.5;
 
+    /// <summary>
+    /// 是否将已保存（包含当前已关闭应用）的最高增益纳入设备余量计算，
+    /// 避免关闭某个高增益应用后其他应用的 Windows 混音器音量突然回弹。
+    /// </summary>
+    public bool RememberHeadroom { get; set; } = true;
+
+    /// <summary>历史配置中记住的最高应用增益（1.0 = 100%）。</summary>
+    public double RememberedMaxGain { get; set; } = 1.0;
+
     /// <summary>Kolikrat je potreba zvednout cele zarizeni, aby se nejhlasitejsi app vesla.</summary>
     public double Headroom { get; private set; } = 1.0;
 
@@ -444,6 +453,8 @@ internal sealed class MixerEngine : IDisposable
             if (app.Muted) continue;
             if (app.Gain > maxGain) maxGain = app.Gain;
         }
+        if (RememberHeadroom && RememberedMaxGain > maxGain)
+            maxGain = RememberedMaxGain;
 
         // Kolik zesileni bude zarizeni mit. Uzivateluv vlastni preamp se
         // zapocita, protoze Equalizer APO preampy scita.

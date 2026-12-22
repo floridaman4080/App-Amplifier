@@ -19,6 +19,7 @@ internal sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _gcTimer = new();
 
     private readonly CheckBox _protect = new();
+    private readonly CheckBox _rememberHeadroom = new();
     private readonly CheckBox _watchdog = new();
     private readonly CheckBox _autostart = new();
     private readonly CheckBox _background = new();
@@ -41,10 +42,11 @@ internal sealed class MainForm : Form
     private bool _exiting;
     private bool _systemShutdown;
     private bool _refreshQueued;
+    private string _rememberedSourceName;
 
     // Vsechno, co nese text, si drzime - pri prepnuti jazyka se prepisuje na miste.
     private Label _capSound, _capWatchdog, _capDisplay, _capApp, _capApo;
-    private Label _percentSign, _reserveLabel, _reserveUnit, _languageLabel;
+    private Label _percentSign, _reserveLabel, _reserveUnit, _rememberInfo, _languageLabel;
     private Label _colApp, _colGain, _colMute, _colGuard;
     private Button _tweakButton, _setupButton, _devicesButton, _guideButton, _downloadButton;
     private Button _resetButton, _removeButton;
@@ -61,8 +63,8 @@ internal sealed class MainForm : Form
         Text = S.T("App Amplifier", "Zesilovač aplikací", "应用音量放大器");
         _windowIcon = AppIcons.CreateWindowIcon();
         Icon = _windowIcon;
-        ClientSize = new Size(700, 640);
-        MinimumSize = new Size(716, 520);
+        ClientSize = new Size(700, 672);
+        MinimumSize = new Size(716, 552);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Microsoft YaHei UI", 9f);
 
@@ -188,7 +190,7 @@ internal sealed class MainForm : Form
         const int CaptionX = 14;
         const int ContentX = 110;
 
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = 220 };
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = 252 };
         footer.Paint += (_, e) =>
         {
             using var pen = new Pen(Color.FromArgb(222, 222, 222));
@@ -238,9 +240,31 @@ internal sealed class MainForm : Form
         };
         _reserveUnit = new Label { Text = "dB", Left = 522, Top = 16, Width = 24 };
 
+        // --- radek 1b: 记住已关闭应用的最高增益余量 ---------------------------
+        _rememberHeadroom.SetBounds(ContentX, 44, 250, 20);
+        _rememberHeadroom.Checked = true;
+        _rememberHeadroom.CheckedChanged += (_, _) =>
+        {
+            if (!_loading)
+            {
+                _store.RememberHeadroom = _rememberHeadroom.Checked;
+                _store.Save();
+            }
+            SyncRememberedHeadroom();
+            _engine.Apply();
+            UpdateStatus();
+        };
+
+        _rememberInfo = new Label
+        {
+            Bounds = new Rectangle(366, 46, 316, 18),
+            ForeColor = Color.FromArgb(110, 110, 110),
+            AutoEllipsis = true,
+        };
+
         // --- radek 2: hlidac ------------------------------------------------
-        _capWatchdog = Caption(48);
-        _watchdog.SetBounds(ContentX, 46, 172, 20);
+        _capWatchdog = Caption(78);
+        _watchdog.SetBounds(ContentX, 76, 172, 20);
         _watchdog.CheckedChanged += (_, _) =>
         {
             _engine.WatchdogEnabled = _watchdog.Checked;
@@ -255,12 +279,12 @@ internal sealed class MainForm : Form
             UpdateStatus();
         };
 
-        _tweakButton = new Button { Bounds = new Rectangle(290, 43, 92, 26) };
+        _tweakButton = new Button { Bounds = new Rectangle(290, 73, 92, 26) };
         _tweakButton.Click += (_, _) => OpenWatchdogSettings();
 
         // --- radek 3: zobrazeni a jazyk -------------------------------------
-        _capDisplay = Caption(80);
-        _peakOnSlider.SetBounds(ContentX, 78, 214, 20);
+        _capDisplay = Caption(110);
+        _peakOnSlider.SetBounds(ContentX, 108, 214, 20);
         _peakOnSlider.Checked = true;
         _peakOnSlider.CheckedChanged += (_, _) =>
         {
@@ -268,8 +292,8 @@ internal sealed class MainForm : Form
             foreach (var row in _rows.Values) row.SetShowPeakOnSlider(_peakOnSlider.Checked);
         };
 
-        _languageLabel = new Label { Left = 344, Top = 80, Width = 72 };
-        _language.SetBounds(420, 76, 126, 24);
+        _languageLabel = new Label { Left = 344, Top = 110, Width = 72 };
+        _language.SetBounds(420, 106, 126, 24);
         _language.DropDownStyle = ComboBoxStyle.DropDownList;
         _language.Items.AddRange(new object[] { "简体中文", "English", "Čeština" });
         _language.SelectedIndex = S.Current switch
@@ -281,36 +305,36 @@ internal sealed class MainForm : Form
         _language.SelectedIndexChanged += (_, _) => OnLanguageChanged();
 
         // --- radek 4: chovani aplikace -------------------------------------
-        _capApp = Caption(112);
-        _autostart.SetBounds(ContentX, 110, 152, 20);
+        _capApp = Caption(142);
+        _autostart.SetBounds(ContentX, 140, 152, 20);
         _autostart.CheckedChanged += (_, _) => OnAutostartToggled();
 
-        _background.SetBounds(274, 110, 220, 20);
+        _background.SetBounds(274, 140, 220, 20);
         _background.CheckedChanged += (_, _) =>
         {
             if (!_loading) _store.BackgroundOn = _background.Checked;
         };
 
         // --- radek 5: Equalizer APO -----------------------------------------
-        _capApo = Caption(146);
-        _setupButton = new Button { Bounds = new Rectangle(ContentX, 142, 112, 26) };
+        _capApo = Caption(176);
+        _setupButton = new Button { Bounds = new Rectangle(ContentX, 172, 112, 26) };
         _setupButton.Click += (_, _) => SetUpEqualizerApo();
 
-        _devicesButton = new Button { Bounds = new Rectangle(226, 142, 122, 26) };
+        _devicesButton = new Button { Bounds = new Rectangle(226, 172, 122, 26) };
         _devicesButton.Click += (_, _) =>
         {
             if (!_preamp.LaunchDeviceSelector(out string problem))
                 Warn(problem);
         };
 
-        _guideButton = new Button { Bounds = new Rectangle(352, 142, 92, 26) };
+        _guideButton = new Button { Bounds = new Rectangle(352, 172, 92, 26) };
         _guideButton.Click += (_, _) =>
         {
             using var guide = new GuideForm(_preamp);
             guide.ShowDialog(this);
         };
 
-        _downloadButton = new Button { Bounds = new Rectangle(448, 142, 136, 26) };
+        _downloadButton = new Button { Bounds = new Rectangle(448, 172, 136, 26) };
         _downloadButton.Click += (_, _) => OpenUrl(PreampBackend.DownloadUrl);
 
         // --- akce ------------------------------------------------------------
@@ -338,6 +362,7 @@ internal sealed class MainForm : Form
         footer.Controls.AddRange(new Control[]
         {
             _capSound, _protect, _limitBox, _percentSign, _reserveLabel, _reserveBox, _reserveUnit,
+            _rememberHeadroom, _rememberInfo,
             _capWatchdog, _watchdog, _tweakButton,
             _capDisplay, _peakOnSlider, _languageLabel, _language,
             _capApp, _autostart, _background,
@@ -364,6 +389,7 @@ internal sealed class MainForm : Form
 
         _protect.Text = S.T("Volume protection", "Ochrana hlasitosti", "音量上限保护");
         _reserveLabel.Text = S.T("Base headroom", "Základní rezerva", "基础余量");
+        _rememberHeadroom.Text = S.T("Keep headroom when apps close", "Držet rezervu i po zavření aplikace", "关闭应用后保持余量（记住音量）");
         _watchdog.Text = S.T("Loud sound watchdog", "Hlídač hlasitých zvuků", "响度守护（防爆音）");
         _tweakButton.Text = S.T("Tweaks…", "Tweaky…", "详细调节…");
         _peakOnSlider.Text = S.T("Level meter on the slider", "Ukazatel hlasitosti na slideru", "在滑块上显示电平表");
@@ -453,6 +479,18 @@ internal sealed class MainForm : Form
             _reserveLabel, _reserveBox, _reserveUnit);
 
         Tip(S.T(
+            "Includes saved gains of closed apps when calculating device headroom (enabled by default).\n" +
+            "For example, if App A was set to 200 %, closing App A keeps headroom at 200 % so other apps stay at 50 % instead of jumping back to 100 %.\n" +
+            "Click 'All to 100 %' to clear all remembered boosts.",
+            "Při výpočtu rezervy započítává i uložená zesílení zavřených aplikací (výchozí zapnuto).\n" +
+            "Např. pokud byla aplikace A na 200 %, po jejím zavření ostatní zůstanou na 50 % a neskočí zpět na 100 %.\n" +
+            "Tlačítko 'Vše na 100 %' vymaže všechna zapamatovaná zesílení.",
+            "计算设备余量时一并纳入已保存的历史最高增益（包含已关闭的应用，默认开启）。\n" +
+            "例如：将应用 A 设为 200% 后，即使关闭应用 A，设备余量仍保持 200%，其他应用的系统音量会稳定保持在 50% 而不会突然跳回 100%。\n" +
+            "如需清除所有历史记忆，点击底部“全部重置为 100%”即可。"),
+            _rememberHeadroom, _rememberInfo);
+
+        Tip(S.T(
             "Automatically ducks sudden loud sounds (explosions, gunshots, screams) so boosted apps stay under the loudness ceiling.",
             "Automaticky stahuje náhlé hlasité zvuky (výstřely, rány), aby zesílené aplikace nepřelezly nastavený strop.",
             "响度守护（防爆音，默认开启）：实时监测音频峰值，遇到突发强音（枪声、爆炸、尖叫等）时\n" +
@@ -518,9 +556,9 @@ internal sealed class MainForm : Form
             _downloadButton);
 
         Tip(S.T(
-            "Resets every application's gain slider back to 100 % and unmutes all apps.",
-            "Vrátí zesílení všech aplikací zpět na 100 % a zruší ztlumení.",
-            "一键将列表中所有应用程序的增益恢复为 100%，并取消全部静音状态。"),
+            "Resets every application's gain slider (including remembered gains of closed apps) back to 100 % and unmutes all apps.",
+            "Vrátí zesílení všech aplikací (včetně zapamatovaných hodnot zavřených aplikací) zpět na 100 % a zruší ztlumení.",
+            "一键将所有应用程序（含已关闭应用的历史记忆）的增益恢复为 100%，并取消全部静音状态。"),
             _resetButton);
 
         Tip(S.T(
@@ -627,6 +665,7 @@ internal sealed class MainForm : Form
         _limitBox.Value = _store.Limit;
         _protect.Checked = _store.ProtectionOn;
         _limitBox.Enabled = _protect.Checked;
+        _rememberHeadroom.Checked = _store.RememberHeadroom;
         _watchdog.Checked = _store.WatchdogOn;
         _background.Checked = _store.BackgroundOn;
         _peakOnSlider.Checked = _store.PeakOnSlider;
@@ -634,6 +673,7 @@ internal sealed class MainForm : Form
         _engine.BaseHeadroomDb = _store.BaseHeadroomDb;
         _autostart.Checked = Autostart.IsEnabled;
         _engine.WatchdogEnabled = _watchdog.Checked;
+        SyncRememberedHeadroom();
         ApplyWatchdogSettings();
         _loading = false;
 
@@ -904,19 +944,39 @@ internal sealed class MainForm : Form
         ApplyLimitToRows();
     }
 
+    /// <summary>同步已保存的历史最高增益给音频引擎，用于关闭应用后稳定保持余量。</summary>
+    private void SyncRememberedHeadroom()
+    {
+        _engine.RememberHeadroom = _rememberHeadroom.Checked;
+        if (_rememberHeadroom.Checked)
+        {
+            var (maxGain, sourceName) = _store.GetMaxSavedGain(EffectiveLimit / 100.0);
+            _engine.RememberedMaxGain = maxGain;
+            _rememberedSourceName = sourceName;
+        }
+        else
+        {
+            _engine.RememberedMaxGain = 1.0;
+            _rememberedSourceName = null;
+        }
+    }
+
     private void ApplyLimitToRows()
     {
         if (_loading) return;
         _store.Limit = (int)_limitBox.Value;
         int limit = EffectiveLimit;
         foreach (var row in _rows.Values) row.SetLimit(limit);
+        SyncRememberedHeadroom();
+        _engine.Apply();
         UpdateStatus();
     }
 
     private void OnGainChanged(AppEntry app, double gain)
     {
+        _store.Set(app.Key, gain);   // 先更新内存记忆，再重算余量（落盘在退出/保存时进行）
+        SyncRememberedHeadroom();
         _engine.SetGain(app, gain);
-        _store.Set(app.Key, gain);   // na disk az pri ukonceni
         UpdateStatus();
     }
 
@@ -943,8 +1003,40 @@ internal sealed class MainForm : Form
         if (_meterTimer.Interval != wanted) _meterTimer.Interval = wanted;
     }
 
+    private void UpdateRememberInfo()
+    {
+        if (!_rememberHeadroom.Checked)
+        {
+            _rememberInfo.Text = S.T(
+                "Only running apps count toward headroom",
+                "Rezerva se počítá jen z běžících aplikací",
+                "当前仅按运行中的应用计算余量");
+            return;
+        }
+
+        int pct = (int)Math.Round(_engine.RememberedMaxGain * 100);
+        if (pct > 100)
+        {
+            string src = _rememberedSourceName == "@system"
+                ? S.T("System sounds", "Systémové zvuky", "系统声音")
+                : _rememberedSourceName;
+            _rememberInfo.Text = string.IsNullOrEmpty(src)
+                ? S.T($"Remembered peak: {pct} %", $"Zapamatované maximum: {pct} %", $"已记忆最高增益：{pct}%")
+                : S.T($"Remembered peak: {pct} % ({src})", $"Zapamatované maximum: {pct} % ({src})", $"已记忆最高增益：{pct}%（{src}）");
+        }
+        else
+        {
+            _rememberInfo.Text = S.T(
+                "No remembered boost above 100 % yet",
+                "Zatím žádné zapamatované zesílení nad 100 %",
+                "暂无高于 100% 的历史增益记忆");
+        }
+    }
+
     private void UpdateStatus()
     {
+        UpdateRememberInfo();
+
         double totalDb = _preamp.IsAvailable ? _preamp.TotalDb : _engine.HeadroomDb;
         int headroomPct = (int)Math.Round(_engine.Headroom * 100);
 
@@ -980,8 +1072,11 @@ internal sealed class MainForm : Form
     private void ResetAll()
     {
         foreach (var row in _rows.Values) row.SetGain(1.0, notify: false);
-        foreach (var app in _engine.Apps) { app.Gain = 1.0; app.Muted = false; _store.Set(app.Key, 1.0); }
+        foreach (var app in _engine.Apps) { app.Gain = 1.0; app.Muted = false; }
+        _store.ResetAllGains();
+        SyncRememberedHeadroom();
         _engine.Apply();
+        _store.Save();
         UpdateStatus();
     }
 
@@ -1109,6 +1204,7 @@ internal sealed class GainStore
     private const string AttackKey = "@@najezd";
     private const string ReleaseKey = "@@navrat";
     private const string LanguageKey = "@@jazyk";
+    private const string RememberHeadroomKey = "@@pamet_rezervy";
 
     private Dictionary<string, double> _values = new(StringComparer.OrdinalIgnoreCase);
     private bool _dirty;
@@ -1145,6 +1241,13 @@ internal sealed class GainStore
             };
             _dirty = true;
         }
+    }
+
+    /// <summary>是否在关闭应用后仍保留其历史最高增益对应的设备余量。默认开启。</summary>
+    public bool RememberHeadroom
+    {
+        get => !_values.TryGetValue(RememberHeadroomKey, out double v) || v != 0;
+        set { _values[RememberHeadroomKey] = value ? 1 : 0; _dirty = true; }
     }
 
     /// <summary>Ochrana hlasitosti. Vychozi je zapnuta.</summary>
@@ -1289,4 +1392,59 @@ internal sealed class GainStore
         _values[key] = gain;
         _dirty = true;
     }
+
+    /// <summary>
+    /// 计算所有已保存应用（含当前已关闭的应用）中的最高增益及对应应用名，
+    /// 并受当前允许的上限钳位（maxAllowedGain）。
+    /// </summary>
+    public (double MaxGain, string SourceName) GetMaxSavedGain(double maxAllowedGain)
+    {
+        double best = 1.0;
+        string bestKey = null;
+        double cap = Math.Clamp(maxAllowedGain, 1.0, MixerEngine.MaxGainPercent / 100.0);
+
+        foreach (var kv in _values)
+        {
+            if (IsMetaKey(kv.Key)) continue;
+            double g = Math.Clamp(kv.Value, 0.0, cap);
+            if (g > best)
+            {
+                best = g;
+                bestKey = kv.Key;
+            }
+        }
+
+        if (bestKey == null) return (1.0, null);
+        if (bestKey.Equals("@system", StringComparison.OrdinalIgnoreCase)) return (best, "@system");
+
+        try
+        {
+            string name = Path.GetFileNameWithoutExtension(bestKey);
+            if (!string.IsNullOrWhiteSpace(name)) return (best, name);
+        }
+        catch { }
+
+        return (best, bestKey);
+    }
+
+    /// <summary>将所有已保存的应用增益（含已关闭应用）重置为 100%，保留软件自身配置项。</summary>
+    public void ResetAllGains()
+    {
+        bool changed = false;
+        foreach (var key in _values.Keys.ToList())
+        {
+            if (IsMetaKey(key)) continue;
+            if (Math.Abs(_values[key] - 1.0) > 1e-6)
+            {
+                _values[key] = 1.0;
+                changed = true;
+            }
+        }
+        if (changed) _dirty = true;
+    }
+
+    private static bool IsMetaKey(string key) =>
+        key.StartsWith("@@", StringComparison.Ordinal) ||
+        key.StartsWith(StrengthPrefix, StringComparison.Ordinal) ||
+        key.StartsWith("@pid:", StringComparison.OrdinalIgnoreCase);
 }
