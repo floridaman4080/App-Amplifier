@@ -19,8 +19,9 @@
     <ApplicationIcon>assets\app.ico</ApplicationIcon>
     <Authors>FajkPes; floridaman4080 (简体中文汉化)</Authors>
     <Description>应用音量放大器：结合 Windows 音频会话混音器与 Equalizer APO，独立放大指定应用的音量并自动防爆音。</Description>
-    <Version>1.1.1</Version>
-    <InformationalVersion>1.1.1-zh</InformationalVersion>
+    <Version>1.1.2</Version>
+    <InformationalVersion>1.1.2-zh</InformationalVersion>
+    <PublishReadyToRun>true</PublishReadyToRun>
 
     <!-- Aplikace bezi na pozadi cely den, takze chceme malou stopu v pameti
          spis nez posledni procento vykonu. Workstation GC bez zadrzovani

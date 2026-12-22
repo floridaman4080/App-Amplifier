@@ -1,5 +1,16 @@
 # 更新日志（Release Notes）
 
+## v1.1.2-zh
+
+- **彻底消除全局快捷键唤起时的“先闪一下再出现”现象**：
+  - 隐藏到托盘与从托盘唤起时不再运行时切换 `ShowInTaskbar`（Windows 隐藏窗口本身即不显示在任务栏），避免 WinForms 销毁并重建主窗体及百余个子控件的底层 `HWND` 树。
+  - 移除唤起时的 `TopMost` 瞬切，改用 Win32 `AttachThreadInput` + `SetWindowPos(HWND_TOP)` + `SetForegroundWindow` 实现零闪烁、稳定置顶唤起。
+  - 拦截 `WM_SYSCOMMAND (SC_MINIMIZE)` 直接隐藏至托盘，消除最小化/还原动画；`--tray` 开机自启改用 `SetVisibleCore` 拦截，实现全程零闪现静默启动。
+- **大幅提升启动速度与唤起后画面渲染速度**：
+  - 音频会话首次扫描延后至窗口首帧绘制后的消息循环首拍，Equalizer APO 配置写入与开机自启校验迁至后台线程，主界面“秒出”不再白屏等待。
+  - 进程图标提取（`ExtractAssociatedIcon`）与 PE 文件描述读取（`FileVersionInfo`）全面改为后台异步加载与缓存回填，避免 UI 线程因磁盘 I/O 或安全软件扫描而卡顿，并顺手修复共享图标缓存被误释放的问题。
+  - 主窗体与应用列表容器启用双缓冲（`BufferedFlowLayoutPanel`），列表批量更新使用 `SuspendLayout/ResumeLayout`，窗口隐藏时暂停 40ms UI 电平重绘定时器；单文件发布启用 `PublishReadyToRun` 预编译加速冷启动。
+
 ## v1.1.1-zh
 
 - **彻底修复全局快捷键隐藏一次后失效的问题**：改用独立隐藏原生消息窗口（`NativeWindow`）专门承载 Win32 `RegisterHotKey`，避免主窗体因 `ShowInTaskbar` 切换触发底层 `HWND` 重建而导致系统自动注销热键。

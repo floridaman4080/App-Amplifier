@@ -92,6 +92,8 @@ internal sealed class MixerEngine : IDisposable
     private readonly List<IAudioSessionManager2> _managers = new();
     private readonly Dictionary<string, AppEntry> _apps = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Icon> _iconCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _friendlyNameCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _metadataRequested = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, SessionHandle> _byInstance = new(StringComparer.Ordinal);
     private readonly Dictionary<int, string> _pathCache = new();
     private readonly List<SessionWatcher> _watchers = new();
@@ -109,6 +111,9 @@ internal sealed class MixerEngine : IDisposable
 
     /// <summary>Vystreli, kdyz se objevi nova session - UI se ma prekreslit.</summary>
     public event Action SessionsChanged;
+
+    /// <summary>后台线程完成某个 exe 的图标与 PE 版本名称提取后触发（需封送回 UI 线程应用）。</summary>
+    public event Action<string, string, Icon> AppMetadataLoaded;
 
     /// <summary>
     /// Callback z audio enginu pri vzniku nove session. Bezi na cizim COM
@@ -257,7 +262,7 @@ internal sealed class MixerEngine : IDisposable
             });
             if (app.Sessions.Count == 0)
             {
-                app.Icon?.Dispose();
+                // 注意：app.Icon 由 _iconCache 统一持有并复用，此处不可 Dispose，避免同类应用重启时取到已释放的句柄
                 _apps.Remove(app.Key);
             }
         }
@@ -313,13 +318,37 @@ internal sealed class MixerEngine : IDisposable
 
         if (!_apps.TryGetValue(key, out var app))
         {
+            string displayName;
+            Icon icon = null;
+
+            if (isSystem)
+            {
+                displayName = S.T("System sounds", "Systémové zvuky", "系统声音");
+            }
+            else
+            {
+                displayName = GetFastDisplayName(ctl2, exePath, pid, out bool hasExplicitDisplayName);
+                if (exePath != null)
+                {
+                    if (_iconCache.TryGetValue(exePath, out var cachedIcon))
+                        icon = cachedIcon;
+
+                    if (!hasExplicitDisplayName && _friendlyNameCache.TryGetValue(exePath, out var cachedName) && !string.IsNullOrWhiteSpace(cachedName))
+                        displayName = cachedName;
+
+                    // 若图标或 PE 文件描述尚未缓存，派发到后台线程异步读取，绝不阻塞 UI 线程磁盘 I/O
+                    if (!_iconCache.ContainsKey(exePath) || (!hasExplicitDisplayName && !_friendlyNameCache.ContainsKey(exePath)))
+                        QueueMetadataLoad(exePath, needFriendlyName: !hasExplicitDisplayName);
+                }
+            }
+
             app = new AppEntry
             {
                 Key = key,
                 ExePath = exePath,
                 IsSystemSounds = isSystem,
-                DisplayName = isSystem ? S.T("System sounds", "Systémové zvuky", "系统声音") : FriendlyName(ctl2, exePath, pid),
-                Icon = isSystem ? null : GetIcon(exePath),
+                DisplayName = displayName,
+                Icon = icon,
             };
             _apps[key] = app;
         }
@@ -341,12 +370,17 @@ internal sealed class MixerEngine : IDisposable
         return true;
     }
 
-    private static string FriendlyName(IAudioSessionControl2 ctl, string exePath, int pid)
+    /// <summary>零磁盘 I/O 快速获取初始显示名，避免在 UI 线程读取 PE 文件版本资源造成卡顿。</summary>
+    private static string GetFastDisplayName(IAudioSessionControl2 ctl, string exePath, int pid, out bool hasExplicitDisplayName)
     {
+        hasExplicitDisplayName = false;
         try
         {
             if (ctl.GetDisplayName(out string dn) == 0 && !string.IsNullOrWhiteSpace(dn) && !dn.StartsWith("@"))
+            {
+                hasExplicitDisplayName = true;
                 return dn;
+            }
         }
         catch { }
 
@@ -354,15 +388,87 @@ internal sealed class MixerEngine : IDisposable
         {
             try
             {
-                var info = FileVersionInfo.GetVersionInfo(exePath);
-                if (!string.IsNullOrWhiteSpace(info.FileDescription)) return Tidy(info.FileDescription);
+                string fileName = Path.GetFileNameWithoutExtension(exePath);
+                if (!string.IsNullOrWhiteSpace(fileName)) return Tidy(fileName);
             }
             catch { }
-            return Tidy(Path.GetFileNameWithoutExtension(exePath));
         }
 
         try { return Process.GetProcessById(pid).ProcessName; }
         catch { return "PID " + pid; }
+    }
+
+    private void QueueMetadataLoad(string exePath, bool needFriendlyName)
+    {
+        if (string.IsNullOrEmpty(exePath) || !_metadataRequested.Add(exePath)) return;
+
+        Task.Run(() =>
+        {
+            string friendlyName = null;
+            if (needFriendlyName)
+            {
+                try
+                {
+                    var info = FileVersionInfo.GetVersionInfo(exePath);
+                    if (!string.IsNullOrWhiteSpace(info.FileDescription))
+                        friendlyName = Tidy(info.FileDescription);
+                }
+                catch { }
+            }
+
+            Icon icon = null;
+            try { icon = Icon.ExtractAssociatedIcon(exePath); } catch { }
+
+            if (_handedOff)
+            {
+                icon?.Dispose();
+                return;
+            }
+
+            try { AppMetadataLoaded?.Invoke(exePath, friendlyName, icon); }
+            catch { icon?.Dispose(); }
+        });
+    }
+
+    /// <summary>在 UI 线程应用后台提取完成的名称与图标，并返回需刷新的 AppEntry（若仍在列表中）。</summary>
+    public AppEntry ApplyLoadedMetadata(string exePath, string friendlyName, Icon icon)
+    {
+        if (_handedOff)
+        {
+            icon?.Dispose();
+            return null;
+        }
+
+        if (_iconCache.TryGetValue(exePath, out var existingIcon))
+        {
+            // 已存在缓存，释放本次重复提取的句柄
+            if (!ReferenceEquals(existingIcon, icon)) icon?.Dispose();
+            icon = existingIcon;
+        }
+        else
+        {
+            _iconCache[exePath] = icon;
+        }
+
+        if (!_friendlyNameCache.ContainsKey(exePath))
+            _friendlyNameCache[exePath] = friendlyName;
+
+        if (!_apps.TryGetValue(exePath, out var app)) return null;
+
+        bool changed = false;
+        if (app.Icon == null && icon != null)
+        {
+            app.Icon = icon;
+            changed = true;
+        }
+        if (!string.IsNullOrWhiteSpace(friendlyName) &&
+            !string.Equals(app.DisplayName, friendlyName, StringComparison.Ordinal))
+        {
+            app.DisplayName = friendlyName;
+            changed = true;
+        }
+
+        return changed ? app : null;
     }
 
     /// <summary>
@@ -392,16 +498,6 @@ internal sealed class MixerEngine : IDisposable
         if (_pathCache.Count > 256) _pathCache.Clear();   // PID se casem recykluji
         _pathCache[pid] = path;
         return path;
-    }
-
-    private Icon GetIcon(string exePath)
-    {
-        if (exePath == null) return null;
-        if (_iconCache.TryGetValue(exePath, out var cached)) return cached;
-        Icon icon = null;
-        try { icon = Icon.ExtractAssociatedIcon(exePath); } catch { }
-        _iconCache[exePath] = icon;
-        return icon;
     }
 
     // ------------------------------------------------------------------

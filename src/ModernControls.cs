@@ -94,6 +94,15 @@ internal static class UiDraw
     }
 }
 
+/// <summary>启用双缓冲的 FlowLayoutPanel，消除窗口唤起与滚动时的列表闪烁。</summary>
+internal sealed class BufferedFlowLayoutPanel : FlowLayoutPanel
+{
+    public BufferedFlowLayoutPanel()
+    {
+        DoubleBuffered = true;
+    }
+}
+
 /// <summary>圆角白色卡片容器，用于承载设置区与步骤内容。</summary>
 internal sealed class RoundedCard : Panel
 {
@@ -411,6 +420,7 @@ internal sealed class SegmentedTabs : Control
     private string[] _tabs = Array.Empty<string>();
     private int _selectedIndex;
     private int _hoverIndex = -1;
+    private Font _boldFont;
 
     public event EventHandler SelectedIndexChanged;
 
@@ -464,7 +474,7 @@ internal sealed class SegmentedTabs : Control
 
         if (_tabs.Length == 0) return;
 
-        using var boldFont = new Font(Font, FontStyle.Bold);
+        _boldFont ??= new Font(Font, FontStyle.Bold);
         for (int i = 0; i < _tabs.Length; i++)
         {
             var r = TabRect(i);
@@ -482,10 +492,27 @@ internal sealed class SegmentedTabs : Control
                 UiDraw.FillRoundedRect(g, hb, r, 7f);
             }
 
-            TextRenderer.DrawText(g, _tabs[i], sel ? boldFont : Font, Rectangle.Round(r),
+            TextRenderer.DrawText(g, _tabs[i], sel ? _boldFont : Font, Rectangle.Round(r),
                 sel ? UiTheme.AccentBlue : UiTheme.TextSecondary,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        _boldFont?.Dispose();
+        _boldFont = null;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _boldFont?.Dispose();
+            _boldFont = null;
+        }
+        base.Dispose(disposing);
     }
 
     private int HitTest(int x)

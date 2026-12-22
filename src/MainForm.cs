@@ -10,7 +10,7 @@ internal sealed class MainForm : Form
     private readonly GlobalHotkeyManager _hotkeyManager = new();
     private readonly Dictionary<string, AppRow> _rows = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly FlowLayoutPanel _list = new();
+    private readonly BufferedFlowLayoutPanel _list = new();
     private readonly Panel _header = new();
     private readonly Panel _columns = new();
     private readonly Panel _footer = new();
@@ -65,6 +65,9 @@ internal sealed class MainForm : Form
     private bool _exiting;
     private bool _systemShutdown;
     private bool _refreshQueued;
+    private bool _initialized;
+    private readonly bool _startHidden;
+    private bool _allowShow;
     private string _rememberedSourceName;
 
     // 所有承载文本的控件集中维护，切换语言时实时刷新
@@ -82,8 +85,14 @@ internal sealed class MainForm : Form
         _store.Load();
         S.Current = _store.Language;
 
-        _engine = new MixerEngine(_preamp);
+        _startHidden = Environment.GetCommandLineArgs().Any(a =>
+            a.Equals(Autostart.TrayArgument, StringComparison.OrdinalIgnoreCase));
+        _allowShow = !_startHidden;
 
+        _engine = new MixerEngine(_preamp);
+        _engine.MetersVisible = !_startHidden;
+
+        DoubleBuffered = true;
         Text = S.T("App Amplifier", "Zesilovač aplikací", "应用音量放大器");
         _windowIcon = AppIcons.CreateWindowIcon();
         Icon = _windowIcon;
@@ -639,7 +648,7 @@ internal sealed class MainForm : Form
             "Zatím nebyla nalezena žádná aplikace se zvukem.\nSpusť zvuk v libovolném programu nebo hře a objeví se tady automaticky.",
             "当前没有检测到正在输出音频的应用程序。\n播放音乐、视频或启动游戏后，应用卡片将自动显示在此处。");
 
-        _versionLabel.Text = S.T("App Amplifier v1.1.1-zh", "Zesilovač aplikací v1.1.1-zh", "应用音量放大器 v1.1.1-zh");
+        _versionLabel.Text = S.T("App Amplifier v1.1.2-zh", "Zesilovač aplikací v1.1.2-zh", "应用音量放大器 v1.1.2-zh");
 
         _tray.Text = Text;
         _trayShow.Text = S.T("Show", "Zobrazit", "显示主窗口");
@@ -649,7 +658,7 @@ internal sealed class MainForm : Form
         foreach (var row in _rows.Values) row.RefreshLanguage();
         ApplyTooltips();
         UpdateHotkeyUi();
-        UpdateApoBadges();
+        if (_tabApo.Visible) UpdateApoBadges();
         UpdateStatus();
     }
 
@@ -874,28 +883,13 @@ internal sealed class MainForm : Form
         if (visibleOnFront)
         {
             if (_background.Checked)
-            {
-                Hide();
-                ShowInTaskbar = false;
-            }
+                HideToTray(string.Empty, showBalloon: false);
             else
-            {
                 WindowState = FormWindowState.Minimized;
-            }
             return;
         }
 
         ShowFromTray();
-        try
-        {
-            // 通过瞬切 TopMost + SetForegroundWindow 确保从后台或其他应用中稳定置顶弹出
-            TopMost = true;
-            TopMost = false;
-            BringToFront();
-            Activate();
-            NativeMethods.SetForegroundWindow(Handle);
-        }
-        catch { }
     }
 
     private void UpdateApoBadges()
@@ -967,20 +961,47 @@ internal sealed class MainForm : Form
         _tray.ContextMenuStrip = menu;
     }
 
+    protected override void SetVisibleCore(bool value)
+    {
+        if (!_allowShow && value)
+        {
+            // --tray 静默启动时直接拦截首次可见，避免窗口闪现；同时确保句柄与后台服务立即就绪
+            if (!IsHandleCreated) CreateHandle();
+            EnsureInitialized();
+            base.SetVisibleCore(false);
+            return;
+        }
+        base.SetVisibleCore(value);
+    }
+
     private void ShowFromTray()
     {
-        Show();
-        WindowState = FormWindowState.Normal;
-        ShowInTaskbar = true;
-        BringToFront();
+        _allowShow = true;
+        if (WindowState == FormWindowState.Minimized)
+            WindowState = FormWindowState.Normal;
+
+        // 绝不切换 ShowInTaskbar，避免 WinForms 销毁并重建整棵 HWND 控件树导致闪烁和漫长重绘
+        if (!Visible)
+            Show();
+
+        _engine.MetersVisible = true;
+        if (_initialized && !_uiTimer.Enabled) _uiTimer.Start();
+        if (_refreshTimer.Interval != 1000) _refreshTimer.Interval = 1000;
+
+        NativeMethods.BringWindowToForeground(Handle);
         Activate();
     }
 
-    private void HideToTray(string reason)
+    private void HideToTray(string reason, bool showBalloon = true)
     {
-        Hide();
-        ShowInTaskbar = false;
-        if (!_store.TrayHintShown)
+        _engine.MetersVisible = false;
+        _uiTimer.Stop();
+        if (_refreshTimer.Interval != 2000) _refreshTimer.Interval = 2000;
+
+        // Windows 隐藏窗口（SW_HIDE）本身即自动从任务栏隐藏，无需修改 ShowInTaskbar
+        if (Visible) Hide();
+
+        if (showBalloon && !_store.TrayHintShown)
         {
             _tray.ShowBalloonTip(4000, Text,
                 reason + " " + S.T("It keeps running in the background and volumes stay watched.",
@@ -1019,6 +1040,13 @@ internal sealed class MainForm : Form
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
+        EnsureInitialized();
+    }
+
+    private void EnsureInitialized()
+    {
+        if (_initialized) return;
+        _initialized = true;
 
         _loading = true;
         _limitBox.Value = _store.Limit;
@@ -1035,13 +1063,13 @@ internal sealed class MainForm : Form
         _hotkeyBox.Hotkey = _store.ToggleHotkey;
         _hotkeyManager.Apply(_store.ToggleHotkey);
         SyncRememberedHeadroom();
-        ApplyWatchdogSettings();
+        ApplyWatchdogSettings(applyToEngine: false);
         _loading = false;
 
         _devicesButton.Enabled = _preamp.IsAvailable;
         _setupButton.Enabled = _preamp.IsAvailable;
         UpdateHotkeyUi();
-        UpdateApoBadges();
+        UpdateStatus();
 
         _engine.SessionsChanged += () =>
         {
@@ -1058,45 +1086,92 @@ internal sealed class MainForm : Form
             catch { _refreshQueued = false; }
         };
 
-        if (!_preamp.IsAvailable)
+        _engine.AppMetadataLoaded += (exePath, friendlyName, icon) =>
         {
-            var answer = MessageBox.Show(this,
-                S.T("Equalizer APO was not found.\n\n" +
-                    "Without it the app cannot go above 100 % without adding latency — it will run " +
-                    "in ratio mode: other apps get quieter and you have to raise the master volume " +
-                    "yourself by the difference.\n\nOpen the download page?",
-                    "Equalizer APO nebylo nalezeno.\n\n" +
-                    "Bez něj nelze jít nad 100 % bez přidané latence — aplikace poběží " +
-                    "v poměrovém režimu: ostatní aplikace se ztlumí a o rozdíl si musíš " +
-                    "sám zvýšit hlavní hlasitost.\n\nOtevřít stránku ke stažení?",
-                    "未检测到 Equalizer APO。\n\n" +
-                    "缺少它时，本程序无法在不引入额外延迟的情况下将单应用音量放大到 100% 以上 —— " +
-                    "程序将以“比例模式”运行：其他应用的音量会被压低，您需要自行调高系统主音量以补足差值。\n\n" +
-                    "是否立即打开 Equalizer APO 官方下载页面？"),
-                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (_systemShutdown || IsDisposed)
+            {
+                icon?.Dispose();
+                return;
+            }
+            try
+            {
+                BeginInvoke(() =>
+                {
+                    if (_systemShutdown || IsDisposed)
+                    {
+                        icon?.Dispose();
+                        return;
+                    }
+                    var updated = _engine.ApplyLoadedMetadata(exePath, friendlyName, icon);
+                    if (updated != null && _rows.TryGetValue(updated.Key, out var row))
+                        row.RefreshMetadata();
+                });
+            }
+            catch { icon?.Dispose(); }
+        };
 
-            if (answer == DialogResult.Yes) OpenUrl(PreampBackend.DownloadUrl);
-        }
-        else if (!_preamp.EnsureIncluded(out string problem))
+        // 先让首帧 UI 立即呈现，再在消息循环首拍扫描音频会话并启动定时器，消除启动白屏等待
+        BeginInvoke(() =>
         {
-            Warn(S.T("Could not write to the Equalizer APO configuration:\n",
-                     "Nepodařilo se zapsat do konfigurace Equalizer APO:\n",
-                     "无法写入 Equalizer APO 配置文件：\n") + problem);
-        }
+            if (_systemShutdown || IsDisposed) return;
+            RefreshList();
+            _refreshTimer.Interval = Visible ? 1000 : 2000;
+            _refreshTimer.Start();
+            _meterTimer.Start();
+            if (Visible) _uiTimer.Start();
+            _gcTimer.Start();
+        });
 
-        Autostart.RefreshPathIfEnabled();
-
-        RefreshList();
-        _refreshTimer.Start();
-        _meterTimer.Start();
-        _uiTimer.Start();
-        _gcTimer.Start();
-
-        if (Environment.GetCommandLineArgs().Any(a =>
-                a.Equals(Autostart.TrayArgument, StringComparison.OrdinalIgnoreCase)))
+        // 将磁盘配置接入检查与开机自启路径校验放入后台线程，不阻塞界面启动
+        Task.Run(() =>
         {
-            BeginInvoke(() => { Hide(); ShowInTaskbar = false; });
-        }
+            Autostart.RefreshPathIfEnabled();
+
+            bool apoAvailable = _preamp.IsAvailable;
+            string includeProblem = null;
+            bool includeOk = !apoAvailable || _preamp.EnsureIncluded(out includeProblem);
+
+            if (_systemShutdown || IsDisposed) return;
+            try
+            {
+                BeginInvoke(() =>
+                {
+                    if (_systemShutdown || IsDisposed) return;
+                    if (_tabApo.Visible) UpdateApoBadges();
+                    if (apoAvailable && includeOk)
+                    {
+                        _engine.Apply();
+                        UpdateStatus();
+                    }
+                    else if (!apoAvailable)
+                    {
+                        var answer = MessageBox.Show(this,
+                            S.T("Equalizer APO was not found.\n\n" +
+                                "Without it the app cannot go above 100 % without adding latency — it will run " +
+                                "in ratio mode: other apps get quieter and you have to raise the master volume " +
+                                "yourself by the difference.\n\nOpen the download page?",
+                                "Equalizer APO nebylo nalezeno.\n\n" +
+                                "Bez něj nelze jít nad 100 % bez přidané latence — aplikace poběží " +
+                                "v poměrovém režimu: ostatní aplikace se ztlumí a o rozdíl si musíš " +
+                                "sám zvýšit hlavní hlasitost.\n\nOtevřít stránku ke stažení?",
+                                "未检测到 Equalizer APO。\n\n" +
+                                "缺少它时，本程序无法在不引入额外延迟的情况下将单应用音量放大到 100% 以上 —— " +
+                                "程序将以“比例模式”运行：其他应用的音量会被压低，您需要自行调高系统主音量以补足差值。\n\n" +
+                                "是否立即打开 Equalizer APO 官方下载页面？"),
+                            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+
+                        if (answer == DialogResult.Yes) OpenUrl(PreampBackend.DownloadUrl);
+                    }
+                    else
+                    {
+                        Warn(S.T("Could not write to the Equalizer APO configuration:\n",
+                                 "Nepodařilo se zapsat do konfigurace Equalizer APO:\n",
+                                 "无法写入 Equalizer APO 配置文件：\n") + includeProblem);
+                    }
+                });
+            }
+            catch { }
+        });
     }
 
     private void SetUpEqualizerApo()
@@ -1181,7 +1256,7 @@ internal sealed class MainForm : Form
         _store.Save();
     }
 
-    private void ApplyWatchdogSettings()
+    private void ApplyWatchdogSettings(bool applyToEngine = true)
     {
         _engine.Ceiling = _store.WatchdogCeiling / 100.0;
         _engine.Floor = _store.WatchdogFloor / 100.0;
@@ -1192,7 +1267,7 @@ internal sealed class MainForm : Form
         int mark = CeilingMark;
         foreach (var row in _rows.Values) row.SetCeilingMark(mark);
 
-        _engine.Apply();
+        if (applyToEngine) _engine.Apply();
     }
 
     private int CeilingMark => _watchdog.Checked ? _store.WatchdogCeiling : 0;
@@ -1221,6 +1296,8 @@ internal sealed class MainForm : Form
         bool changed = Math.Abs(externalBefore - _preamp.ExternalDb) > 0.01;
         var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int rowWidth = Math.Max(768, _list.ClientSize.Width - 36);
+        var toAdd = new List<AppRow>();
+        var toRemove = new List<string>();
 
         foreach (var app in _engine.Apps.OrderByDescending(a => a.HasActiveSession)
                                         .ThenBy(a => a.DisplayName, StringComparer.CurrentCultureIgnoreCase))
@@ -1240,21 +1317,44 @@ internal sealed class MainForm : Form
             row.MuteChanged += OnMuteChanged;
             row.WatchdogStrengthChanged += OnWatchdogStrengthChanged;
             _rows[app.Key] = row;
-            _list.Controls.Add(row);
+            toAdd.Add(row);
             changed = true;
         }
 
-        foreach (var key in _rows.Keys.ToList())
+        foreach (var key in _rows.Keys)
         {
-            if (live.Contains(key)) continue;
-            var row = _rows[key];
-            _list.Controls.Remove(row);
-            row.Dispose();
-            _rows.Remove(key);
-            changed = true;
+            if (!live.Contains(key)) toRemove.Add(key);
         }
 
-        _emptyState.Visible = _rows.Count == 0;
+        if (toAdd.Count > 0 || toRemove.Count > 0)
+        {
+            _list.SuspendLayout();
+            try
+            {
+                foreach (var row in toAdd)
+                    _list.Controls.Add(row);
+
+                foreach (var key in toRemove)
+                {
+                    var row = _rows[key];
+                    _list.Controls.Remove(row);
+                    row.Dispose();
+                    _rows.Remove(key);
+                    changed = true;
+                }
+
+                _emptyState.Visible = _rows.Count == 0;
+            }
+            finally
+            {
+                _list.ResumeLayout(true);
+            }
+        }
+        else
+        {
+            _emptyState.Visible = _rows.Count == 0;
+        }
+
         if (changed) _engine.Apply();
         UpdateStatus();
     }
@@ -1459,7 +1559,18 @@ internal sealed class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg is WM_QUERYENDSESSION or WM_ENDSESSION) PrepareForShutdown();
+        if (m.Msg is WM_QUERYENDSESSION or WM_ENDSESSION)
+        {
+            PrepareForShutdown();
+        }
+        else if (m.Msg == NativeMethods.WM_SYSCOMMAND &&
+                 (m.WParam.ToInt32() & 0xFFF0) == NativeMethods.SC_MINIMIZE &&
+                 _background.Checked)
+        {
+            // 直接隐藏到托盘，避免进入 Minimized 状态引发最小化/还原动画与闪烁
+            HideToTray(S.T("The amplifier keeps running.", "Zesilovač běží dál.", "应用音量放大器继续在后台运行。"));
+            return;
+        }
         base.WndProc(ref m);
     }
 

@@ -154,6 +154,29 @@ internal sealed class AppRow : UserControl
     protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); SetCardHover(true); }
     protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); UpdateHoverFromCursor(); }
 
+    /// <summary>后台异步读取完进程 PE 名称与图标后平滑更新行显示。</summary>
+    public void RefreshMetadata()
+    {
+        if (!string.Equals(_name.Text, Entry.DisplayName, StringComparison.Ordinal))
+            _name.Text = Entry.DisplayName;
+
+        if (_icon.Image == null && Entry.Icon != null)
+        {
+            try
+            {
+                _icon.Image = Entry.Icon.ToBitmap();
+                Invalidate(new Rectangle(12, 16, 40, 40));
+            }
+            catch { }
+        }
+
+        string appTip = string.IsNullOrEmpty(Entry.ExePath)
+            ? Entry.DisplayName
+            : $"{Entry.DisplayName}\n{Entry.ExePath}";
+        Tips.SetToolTip(_name, appTip);
+        Tips.SetToolTip(_icon, appTip);
+    }
+
     /// <summary>切换语言时即时刷新行内的文本与悬浮提示。</summary>
     public void RefreshLanguage()
     {
