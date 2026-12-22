@@ -10,7 +10,7 @@ namespace ZesilovacAplikaci;
 /// </summary>
 internal sealed class GainSlider : Control
 {
-    private const int TrackHeight = 6;
+    private const int TrackHeight = 7;
     private const int HandleRadius = 8;
 
     private int _value = 100;
@@ -22,6 +22,7 @@ internal sealed class GainSlider : Control
     private int _ceilingMark;
     private bool _showPeak = true;
     private bool _dragging;
+    private bool _hovered;
 
     public event EventHandler ValueChanged;
 
@@ -29,6 +30,8 @@ internal sealed class GainSlider : Control
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        Cursor = Cursors.Hand;
+        BackColor = UiTheme.CardBg;
         TabStop = true;
     }
 
@@ -155,23 +158,24 @@ internal sealed class GainSlider : Control
     // Kreslici prostredky se sdileji mezi vsemi slidery. Puvodne se vyrabely
     // pri kazdem prekresleni, tedy stovky pisem a stetcu za sekundu - to je
     // presne to, po cem aplikace casem zacne skubat.
-    private static readonly SolidBrush TrackBrush = new(Color.FromArgb(224, 224, 224));
-    private static readonly SolidBrush BoostBrush = new(Color.FromArgb(45, 160, 95));
-    private static readonly SolidBrush NormalBrush = new(Color.FromArgb(70, 130, 220));
-    private static readonly SolidBrush HeldBrush = new(Color.FromArgb(235, 150, 40));
+    private static readonly SolidBrush TrackBrush = new(Color.FromArgb(226, 232, 240));
+    private static readonly SolidBrush BoostBrush = new(Color.FromArgb(16, 152, 118));
+    private static readonly SolidBrush NormalBrush = new(Color.FromArgb(29, 91, 214));
+    private static readonly SolidBrush HeldBrush = new(Color.FromArgb(245, 158, 11));
     private static readonly SolidBrush HandleBrush = new(Color.White);
-    private static readonly SolidBrush PeakLoudBrush = new(Color.FromArgb(225, 235, 70, 70));
-    private static readonly SolidBrush PeakWarnBrush = new(Color.FromArgb(210, 255, 225, 130));
-    private static readonly SolidBrush PeakBrush = new(Color.FromArgb(190, 255, 255, 255));
-    private static readonly SolidBrush WinLabelBrush = new(Color.FromArgb(120, 120, 120));
-    private static readonly SolidBrush CurLabelBrush = new(Color.FromArgb(70, 70, 70));
-    private static readonly SolidBrush HeldLabelBrush = new(Color.FromArgb(200, 110, 15));
-    private static readonly Pen UnityPen = new(Color.FromArgb(150, 150, 150));
-    private static readonly Pen WindowsPen = new(Color.FromArgb(70, 70, 70), 2f);
-    private static readonly Pen BoostPen = new(Color.FromArgb(45, 160, 95), 2.5f);
-    private static readonly Pen NormalPen = new(Color.FromArgb(70, 130, 220), 2.5f);
-    private static readonly Pen FocusPen = new(Color.FromArgb(120, 70, 130, 220), 1f);
-    private static readonly Pen CeilingPen = new(Color.FromArgb(235, 150, 40), 2f);
+    private static readonly SolidBrush HandleShadowBrush = new(Color.FromArgb(28, 15, 23, 42));
+    private static readonly SolidBrush PeakLoudBrush = new(Color.FromArgb(230, 239, 68, 68));
+    private static readonly SolidBrush PeakWarnBrush = new(Color.FromArgb(220, 253, 224, 71));
+    private static readonly SolidBrush PeakBrush = new(Color.FromArgb(195, 255, 255, 255));
+    private static readonly SolidBrush WinLabelBrush = new(Color.FromArgb(110, 124, 145));
+    private static readonly SolidBrush CurLabelBrush = new(Color.FromArgb(51, 65, 85));
+    private static readonly SolidBrush HeldLabelBrush = new(Color.FromArgb(217, 119, 6));
+    private static readonly Pen UnityPen = new(Color.FromArgb(165, 178, 198), 1.2f);
+    private static readonly Pen WindowsPen = new(Color.FromArgb(71, 85, 105), 2f);
+    private static readonly Pen BoostPen = new(Color.FromArgb(16, 152, 118), 2.5f);
+    private static readonly Pen NormalPen = new(Color.FromArgb(29, 91, 214), 2.5f);
+    private static readonly Pen FocusPen = new(Color.FromArgb(95, 29, 91, 214), 1.5f);
+    private static readonly Pen CeilingPen = new(Color.FromArgb(245, 158, 11), 2f);
 
     private string _winLabel;
     private int _winLabelValue = -1;
@@ -279,9 +283,12 @@ internal sealed class GainSlider : Control
             Math.Clamp(PercentToX(_currentPercent) - _curLabelSize.Width / 2, 0, Width - _curLabelSize.Width),
             track.Y - _curLabelSize.Height - 1);
 
-        // jezdec
-        var handle = new Rectangle(valueX - HandleRadius, track.Y + track.Height / 2 - HandleRadius,
-                                   HandleRadius * 2, HandleRadius * 2);
+        // jezdec (带轻阴影与悬停微放大)
+        int hr = (_hovered || _dragging) ? HandleRadius + 1 : HandleRadius;
+        var shadow = new Rectangle(valueX - hr, track.Y + track.Height / 2 - hr + 1, hr * 2, hr * 2);
+        g.FillEllipse(HandleShadowBrush, shadow);
+
+        var handle = new Rectangle(valueX - hr, track.Y + track.Height / 2 - hr, hr * 2, hr * 2);
         g.FillEllipse(HandleBrush, handle);
         g.DrawEllipse(boosted ? BoostPen : NormalPen, handle);
 
@@ -375,6 +382,8 @@ internal sealed class GainSlider : Control
         }
     }
 
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hovered = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hovered = false; Invalidate(); }
     protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
     protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
 }

@@ -3,28 +3,30 @@ using System.Drawing.Drawing2D;
 
 namespace ZesilovacAplikaci;
 
-/// <summary>Jeden radek smesovace: ikona, nazev, slider 0-1000 %, metr, mute.</summary>
+/// <summary>现代化圆角应用音量卡片：图标、应用名称、实时电平表、增益滑块、静音与响度守护强度。</summary>
 internal sealed class AppRow : UserControl
 {
     private readonly PictureBox _icon = new();
     private readonly Label _name = new();
     private readonly Label _percent = new();
     private readonly GainSlider _slider = new();
-    private readonly Button _mute = new();
-    private readonly Button _watchdog = new();
+    private readonly ModernButton _mute = new();
+    private readonly ModernButton _watchdog = new();
     private readonly ContextMenuStrip _watchdogMenu = new();
     private readonly PeakMeter _meter = new();
 
-    /// <summary>Nabidnute sily hlidace. Vic jak pet polozek uz je zbytecne klikani.</summary>
+    /// <summary>预设的响度守护强度挡位。</summary>
     private static readonly int[] StrengthPresets = { 0, 25, 50, 75, 100 };
 
-    /// <summary>
-    /// Levy okraj sloupce hlidace. Sdili ho zahlavi seznamu, aby popisek sloupce
-    /// sedel presne nad tlacitkem - jinak by to bylo jen dalsi cislo v rade.
-    /// </summary>
-    public const int WatchdogX = 578;
+    /// <summary>与主窗口列头共享的坐标基准，确保对齐精准。</summary>
+    public const int NameX = 64;
+    public const int SliderX = 286;
+    public const int SliderWidth = 278;
+    public const int PercentX = 570;
+    public const int MuteX = 646;
+    public const int WatchdogX = 696;
 
-    /// <summary>Jedna bublina pro cely program - kazda instance ToolTip stoji okno.</summary>
+    /// <summary>全局复用一个 ToolTip 实例，减少系统窗口句柄开销。</summary>
     private static readonly ToolTip Tips = new()
     {
         AutoPopDelay = 15000,
@@ -36,62 +38,68 @@ internal sealed class AppRow : UserControl
     private bool _suppress;
     private bool _wasDucking;
     private int _ceilingMark;
+    private bool _hovered;
 
-    // Pisma drzime, ne vyrabime. Prirazeni noveho Fontu do Control.Font stare
-    // pismo neuvolni, takze puvodni "vyrob pokazde nove" tichl unikalo GDI
-    // handly pri kazdem zasahu hlidace - az do vycerpani limitu procesu.
+    // 缓存字体实例避免反复创建引发 GDI 句柄泄漏
     private Font _boldFont;
     private Font _regularFont;
 
     public AppEntry Entry { get; }
     public event Action<AppEntry, double> GainChanged;
     public event Action<AppEntry, bool> MuteChanged;
-
-    /// <summary>Uzivatel zmenil silu hlidace u teto aplikace (0 az 1).</summary>
     public event Action<AppEntry, double> WatchdogStrengthChanged;
 
     public AppRow(AppEntry entry)
     {
         Entry = entry;
-        Height = 62;
-        Width = 640;
-        Margin = new Padding(0, 0, 0, 2);
-        Padding = new Padding(8, 6, 8, 6);
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+        Height = 72;
+        Width = 788;
+        Margin = new Padding(0, 0, 0, 8);
+        BackColor = UiTheme.CanvasBg;
+        Font = UiTheme.CreateFont(9f);
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 
-        _icon.SetBounds(10, 15, 32, 32);
+        _icon.SetBounds(16, 20, 32, 32);
         _icon.SizeMode = PictureBoxSizeMode.Zoom;
+        _icon.BackColor = Color.Transparent;
         if (entry.Icon != null)
         {
             try { _icon.Image = entry.Icon.ToBitmap(); } catch { }
         }
 
-        _name.SetBounds(52, 8, 200, 18);
+        _name.SetBounds(NameX, 12, 210, 24);
         _name.Text = entry.DisplayName;
         _name.AutoEllipsis = true;
-        _boldFont = new Font(Font, FontStyle.Bold);
+        _name.BackColor = UiTheme.CardBg;
+        _name.ForeColor = UiTheme.TextPrimary;
+        _boldFont = UiTheme.CreateFont(9f, FontStyle.Bold);
+        _regularFont = UiTheme.CreateFont(9f, FontStyle.Regular);
         _name.Font = _boldFont;
 
-        _meter.SetBounds(52, 30, 200, 8);
+        _meter.SetBounds(NameX, 44, 210, 7);
 
-        _slider.SetBounds(260, 8, 220, 48);
+        _slider.SetBounds(SliderX, 12, SliderWidth, 48);
+        _slider.BackColor = UiTheme.CardBg;
         _slider.Maximum = MixerEngine.MaxGainPercent;
         _slider.Value = (int)Math.Round(entry.Gain * 100);
         _slider.CurrentPercent = _slider.Value;
         _slider.ValueChanged += (_, _) =>
         {
             if (_suppress) return;
-            _slider.CurrentPercent = _slider.Value;   // at cislo nekmita za tahem
+            _slider.CurrentPercent = _slider.Value;
             UpdatePercentLabel();
             GainChanged?.Invoke(Entry, _slider.Value / 100.0);
         };
         _slider.DoubleClick += (_, _) => SetGain(1.0, notify: true);
 
-        _percent.SetBounds(486, 18, 52, 20);
+        _percent.SetBounds(PercentX, 24, 68, 24);
+        _percent.BackColor = UiTheme.CardBg;
         _percent.TextAlign = ContentAlignment.MiddleRight;
 
-        _mute.SetBounds(544, 16, 28, 24);
-        _mute.FlatStyle = FlatStyle.Flat;
+        _mute.SetBounds(MuteX, 22, 36, 28);
+        _mute.Variant = ButtonVariant.Pill;
+        _mute.Font = UiTheme.CreateFont(8.5f, FontStyle.Bold);
         _mute.Click += (_, _) =>
         {
             Entry.Muted = !Entry.Muted;
@@ -99,10 +107,9 @@ internal sealed class AppRow : UserControl
             MuteChanged?.Invoke(Entry, Entry.Muted);
         };
 
-        // Sila hlidace jen pro tuhle aplikaci. U her je stahovani vitane,
-        // u hudby nebo hlasovych hovoru spis prekazi - proto se da ubrat.
-        _watchdog.SetBounds(WatchdogX, 16, 48, 24);
-        _watchdog.FlatStyle = FlatStyle.Flat;
+        _watchdog.SetBounds(WatchdogX, 22, 64, 28);
+        _watchdog.Variant = ButtonVariant.Pill;
+        _watchdog.Font = UiTheme.CreateFont(8.5f, FontStyle.Bold);
         _watchdog.Click += (_, _) => ShowStrengthMenu();
 
         foreach (int preset in StrengthPresets)
@@ -114,10 +121,38 @@ internal sealed class AppRow : UserControl
         }
 
         Controls.AddRange(new Control[] { _icon, _name, _meter, _slider, _percent, _mute, _watchdog });
+
+        // 让子控件的悬停也能平滑点亮整张卡片
+        foreach (Control c in Controls)
+        {
+            c.MouseEnter += (_, _) => SetCardHover(true);
+            c.MouseLeave += (_, _) => UpdateHoverFromCursor();
+        }
+
         UpdatePercentLabel();
         UpdateMuteVisual();
         RefreshLanguage();
     }
+
+    private void SetCardHover(bool hover)
+    {
+        if (_hovered == hover) return;
+        _hovered = hover;
+        Color card = _hovered ? UiTheme.CardHoverBg : UiTheme.CardBg;
+        _name.BackColor = card;
+        _slider.BackColor = card;
+        _percent.BackColor = card;
+        Invalidate();
+    }
+
+    private void UpdateHoverFromCursor()
+    {
+        var pt = PointToClient(Cursor.Position);
+        SetCardHover(ClientRectangle.Contains(pt));
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); SetCardHover(true); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); UpdateHoverFromCursor(); }
 
     /// <summary>切换语言时即时刷新行内的文本与悬浮提示。</summary>
     public void RefreshLanguage()
@@ -138,7 +173,7 @@ internal sealed class AppRow : UserControl
         Tips.SetToolTip(_meter, S.T(
             "Live perceived peak meter (green: normal, orange: > -2 dBFS, red: near clipping).",
             "Živý špičkový metr slyšené hlasitosti (zelená: v pořádku, oranžová: silné, červená: blízko ořezu).",
-            "实时听感峰值电平表（绿色：正常，橙色：较响 >80%，红色：接近削波 >97%）。"));
+            "实时听感峰值电平表（翠绿：正常，琥珀：较响 >80%，珊瑚红：接近削波 >97%）。"));
 
         Tips.SetToolTip(_slider, S.T(
             "Drag to set gain (0–400 %). Double-click or press Home to reset to 100 %; wheel or Left/Right adjusts by 5 %.\n" +
@@ -146,12 +181,12 @@ internal sealed class AppRow : UserControl
             "Táhni pro nastavení zesílení (0–400 %). Dvojklik nebo Home vrátí 100 %; kolečko a šipky po 5 %.\n" +
             "Rysky ukazují původních 100 %, strop hlídače a aktuální hlasitost ve směšovači Windows.",
             "拖动调整此应用增益（0%–400%）。双击滑块或按 Home 键恢复 100%，滚轮与左右方向键步进 5%。\n" +
-            "轨道刻度依次表示：100% 原始音量、橙色响度上限线、以及当前 Windows 混音器实际音量。"));
+            "轨道刻度依次表示：100% 原始音量、琥珀色响度上限线、以及当前 Windows 混音器实际音量。"));
 
         Tips.SetToolTip(_percent, S.T(
             "Target gain for this app. Green bold = boosted above 100 %; orange = currently ducked by watchdog.",
             "Nastavené zesílení této aplikace. Zeleně tučně = nad 100 %; oranžově = hlídač právě ubírá.",
-            "此应用的目标增益。绿色加粗表示高于 100% 放大；橙色表示响度守护正在动态压限。"));
+            "此应用的目标增益。翠绿加粗表示高于 100% 放大；琥珀色表示响度守护正在动态压限。"));
 
         Tips.SetToolTip(_mute, S.T("Mute or unmute this app", "Ztlumit nebo zrušit ztlumení aplikace", "静音或取消静音此应用"));
         UpdateWatchdogVisual();
@@ -166,10 +201,9 @@ internal sealed class AppRow : UserControl
             if (_watchdogMenu.Items[i] is ToolStripMenuItem item)
                 item.Checked = StrengthPresets[i] == current;
         }
-        _watchdogMenu.Show(_watchdog, new Point(0, _watchdog.Height));
+        _watchdogMenu.Show(_watchdog, new Point(0, _watchdog.Height + 2));
     }
 
-    /// <summary>Nastavi silu hlidace u teto aplikace. 1.0 = plny zasah, 0 = zadny.</summary>
     public void SetWatchdogStrength(double strength, bool notify)
     {
         Entry.WatchdogStrength = Math.Clamp(strength, 0.0, 1.0);
@@ -178,16 +212,9 @@ internal sealed class AppRow : UserControl
         if (notify) WatchdogStrengthChanged?.Invoke(Entry, Entry.WatchdogStrength);
     }
 
-    /// <summary>
-    /// Posune doraz slideru na strop hlasitosti. Nad nej se proste nedojede,
-    /// takze omylem dotazeny slider na konec uz nic neprovede.
-    /// </summary>
     public void SetLimit(int limitPercent)
     {
         if (_slider.Maximum == limitPercent) return;
-
-        // pri snizovani stropu musime nejdriv dolu s hodnotou, jinak WinForms
-        // vyhodi ArgumentException (Value mimo rozsah)
         if (limitPercent < _slider.Value)
         {
             _slider.Value = limitPercent;
@@ -206,17 +233,14 @@ internal sealed class AppRow : UserControl
         if (notify) GainChanged?.Invoke(Entry, _slider.Value / 100.0);
     }
 
-    /// <summary>Zapina ukazatel hlasitosti primo v draze slideru.</summary>
     public void SetShowPeakOnSlider(bool show) => _slider.ShowPeak = show;
 
-    /// <summary>Znacka stropu hlidace v draze; 0 znamena neukazovat.</summary>
     public void SetCeilingMark(int percent)
     {
         _ceilingMark = percent;
         ApplyCeilingMark();
     }
 
-    /// <summary>U aplikace s vypnutym hlidacem nema strop co ukazovat.</summary>
     private void ApplyCeilingMark()
         => _slider.CeilingMark = Entry.WatchdogStrength > 0.001 ? _ceilingMark : 0;
 
@@ -241,29 +265,36 @@ internal sealed class AppRow : UserControl
     private void UpdatePercentLabel()
     {
         int pct = _slider.Value;
-        _percent.Text = pct + " %";
-        _percent.ForeColor = _wasDucking ? Color.FromArgb(200, 120, 20)
-                           : pct > 100 ? Color.FromArgb(0, 120, 60)
-                           : SystemColors.ControlText;
+        _percent.Text = pct + "%";
+        _percent.ForeColor = _wasDucking ? UiTheme.WarnAmber
+                           : pct > 100 ? UiTheme.AccentTeal
+                           : UiTheme.TextPrimary;
 
-        _boldFont ??= new Font(Font, FontStyle.Bold);
-        _regularFont ??= new Font(Font, FontStyle.Regular);
-
-        var wanted = pct > 100 ? _boldFont : _regularFont;
+        var wanted = pct > 100 || _wasDucking ? _boldFont : _regularFont;
         if (!ReferenceEquals(_percent.Font, wanted)) _percent.Font = wanted;
     }
 
     private void UpdateWatchdogVisual()
     {
         int pct = (int)Math.Round(Entry.WatchdogStrength * 100);
-        _watchdog.Text = pct + " %";
+        _watchdog.Text = pct + "%";
 
-        // Plna sila je vychozi stav, takze vypada nenapadne. Cim vic je hlidac
-        // u aplikace utlumeny, tim vic je to na tlacitku videt.
-        _watchdog.BackColor = pct >= 100 ? SystemColors.Control
-                            : pct == 0 ? Color.FromArgb(228, 228, 228)
-                                       : Color.FromArgb(255, 236, 205);
-        _watchdog.ForeColor = pct == 0 ? Color.FromArgb(130, 130, 130) : SystemColors.ControlText;
+        if (pct >= 100)
+        {
+            _watchdog.CustomFill = UiTheme.AccentBlueSoft;
+            _watchdog.CustomFore = UiTheme.AccentBlue;
+        }
+        else if (pct == 0)
+        {
+            _watchdog.CustomFill = UiTheme.SurfaceSubtle;
+            _watchdog.CustomFore = UiTheme.TextMuted;
+        }
+        else
+        {
+            _watchdog.CustomFill = UiTheme.WarnAmberSoft;
+            _watchdog.CustomFore = UiTheme.WarnAmber;
+        }
+        _watchdog.Invalidate();
 
         Tips.SetToolTip(_watchdog, pct == 0
             ? S.T("Loudness watchdog ignores this app. Click to change.",
@@ -274,26 +305,61 @@ internal sealed class AppRow : UserControl
                   $"此应用的响度守护强度：{pct}%，点击可更改。"));
     }
 
-    /// <summary>Kdyz je hlidac vypnuty globalne, nema sila u aplikace co delat.</summary>
     public void SetWatchdogAvailable(bool available) => _watchdog.Enabled = available;
 
     private void UpdateMuteVisual()
     {
-        _mute.BackColor = Entry.Muted ? Color.FromArgb(210, 70, 70) : SystemColors.Control;
-        _mute.ForeColor = Entry.Muted ? Color.White : SystemColors.ControlText;
+        if (Entry.Muted)
+        {
+            _mute.CustomFill = UiTheme.DangerRed;
+            _mute.CustomFore = Color.White;
+        }
+        else
+        {
+            _mute.CustomFill = UiTheme.SurfaceSubtle;
+            _mute.CustomFore = UiTheme.TextSecondary;
+        }
+        _mute.Invalidate();
     }
 
-    private static readonly Pen DividerPen = new(Color.FromArgb(230, 230, 230));
-    private static readonly Pen ColumnPen = new(Color.FromArgb(214, 214, 214));
+    private static readonly SolidBrush CardBrush = new(UiTheme.CardBg);
+    private static readonly SolidBrush CardHoverBrush = new(UiTheme.CardHoverBg);
+    private static readonly SolidBrush IconBgBrush = new(Color.FromArgb(241, 245, 249));
+    private static readonly SolidBrush SystemIconGlyph = new(UiTheme.AccentBlue);
+    private static readonly Pen CardBorderPen = new(UiTheme.Border, 1f);
+    private static readonly Pen CardBorderHoverPen = new(UiTheme.BorderHover, 1f);
+    private static readonly Pen ColumnPen = new(UiTheme.Divider, 1f);
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        base.OnPaint(e);
-        e.Graphics.DrawLine(DividerPen, 0, Height - 1, Width, Height - 1);
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(UiTheme.CanvasBg);
 
-        // Svisla cara pred sloupcem hlidace. Bez ni splyvala jeho sila s
-        // procenty zesileni a vypadala jako dalsi nahodne cislo v rade.
-        e.Graphics.DrawLine(ColumnPen, WatchdogX - 12, 10, WatchdogX - 12, Height - 12);
+        var card = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        UiDraw.FillRoundedRect(g, _hovered ? CardHoverBrush : CardBrush, card, 10f);
+        UiDraw.DrawRoundedRect(g, _hovered ? CardBorderHoverPen : CardBorderPen, card, 10f);
+
+        // 图标圆角底托
+        var iconHolder = new RectangleF(12, 16, 40, 40);
+        UiDraw.FillRoundedRect(g, IconBgBrush, iconHolder, 9f);
+
+        // 系统声音或无图标进程绘制简洁小喇叭矢量图
+        if (_icon.Image == null)
+        {
+            var pts = new[]
+            {
+                new PointF(23, 32), new PointF(28, 32),
+                new PointF(34, 26), new PointF(34, 46),
+                new PointF(28, 40), new PointF(23, 40),
+            };
+            g.FillPolygon(SystemIconGlyph, pts);
+            using var arcPen = new Pen(UiTheme.AccentTeal, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawArc(arcPen, 31, 29, 10, 14, -45, 90);
+        }
+
+        // 响度守护列淡色分隔线
+        g.DrawLine(ColumnPen, WatchdogX - 10, 14, WatchdogX - 10, Height - 14);
     }
 
     protected override void Dispose(bool disposing)
@@ -302,7 +368,7 @@ internal sealed class AppRow : UserControl
         {
             _icon.Image?.Dispose();
             _watchdogMenu.Dispose();
-            _percent.Font = null;   // odpojit drive, nez pismo zrusime
+            _percent.Font = null;
             _name.Font = null;
             _boldFont?.Dispose();
             _regularFont?.Dispose();
@@ -311,7 +377,7 @@ internal sealed class AppRow : UserControl
     }
 }
 
-/// <summary>Jednoduchy spickovy metr s pomalym padem.</summary>
+/// <summary>圆角胶囊型实时峰值电平表。</summary>
 internal sealed class PeakMeter : Control
 {
     private float _peak;
@@ -327,32 +393,31 @@ internal sealed class PeakMeter : Control
     {
         _peak = peak;
         float hold = peak > _hold ? peak : Math.Max(0f, _hold - 0.02f);
-
-        // prekreslujeme jen kdyz se zmeni sirka v pixelech; jinak by se metr
-        // marne prekresloval desitky krat za sekundu i pri stejnem obrazu
         if ((int)(hold * Width) == (int)(_hold * Width) && Math.Abs(hold - _hold) < 0.001f) return;
-
         _hold = hold;
         Invalidate();
     }
 
-    private static readonly SolidBrush MeterBg = new(Color.FromArgb(238, 238, 238));
-    private static readonly SolidBrush MeterOk = new(Color.FromArgb(60, 170, 90));
-    private static readonly SolidBrush MeterWarn = new(Color.FromArgb(230, 160, 40));
-    private static readonly SolidBrush MeterLoud = new(Color.FromArgb(220, 60, 60));
+    private static readonly SolidBrush MeterBg = new(Color.FromArgb(232, 238, 246));
+    private static readonly SolidBrush MeterOk = new(Color.FromArgb(16, 152, 118));
+    private static readonly SolidBrush MeterWarn = new(Color.FromArgb(245, 158, 11));
+    private static readonly SolidBrush MeterLoud = new(Color.FromArgb(239, 68, 68));
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.None;
-        g.FillRectangle(MeterBg, ClientRectangle);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var bg = new SolidBrush(Parent?.BackColor == UiTheme.CanvasBg ? UiTheme.CardBg : (Parent?.BackColor ?? UiTheme.CardBg)))
+            g.FillRectangle(bg, ClientRectangle);
 
-        int w = (int)(_hold * Width);
-        if (w > 0)
+        float r = Height / 2f;
+        UiDraw.FillRoundedRect(g, MeterBg, new RectangleF(0, 0, Width, Height), r);
+
+        float w = _hold * Width;
+        if (w > 1.5f)
         {
-            // zelena do -6 dBFS, oranzova, cervena tesne pod clipem
-            g.FillRectangle(_hold > 0.97f ? MeterLoud : _hold > 0.80f ? MeterWarn : MeterOk,
-                0, 0, w, Height);
+            var brush = _hold > 0.97f ? MeterLoud : _hold > 0.80f ? MeterWarn : MeterOk;
+            UiDraw.FillRoundedRect(g, brush, new RectangleF(0, 0, w, Height), r);
         }
     }
 }

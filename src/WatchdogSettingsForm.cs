@@ -2,7 +2,7 @@ using System.Drawing;
 
 namespace ZesilovacAplikaci;
 
-/// <summary>Doladeni hlidace hlasitych zvuku.</summary>
+/// <summary>现代化响度守护参数调节对话框。</summary>
 internal sealed class WatchdogSettingsForm : Form
 {
     private readonly NumericUpDown _ceiling = new();
@@ -37,16 +37,15 @@ internal sealed class WatchdogSettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(468, 434);
-        Font = new Font("Microsoft YaHei UI", 9f);
+        BackColor = UiTheme.CanvasBg;
+        ClientSize = new Size(572, 576);
+        Font = UiTheme.CreateFont(9f);
 
-        Add(S.T("Loudness ceiling", "Strop hlasitosti", "响度上限"), _ceiling, 10, 120, ceilingPercent, "%", 14,
-            S.T("Decides how soon the watchdog kicks in. Anything louder than this\n" +
-                "limit gets pulled down. Lower = stricter, only quiet sounds keep full gain.",
-                "Určuje, jak brzy hlídač zabere. Zvuk hlasitější než tahle mez\n" +
-                "se stáhne. Níž = přísnější, plná hlasitost zůstane jen tichým zvukům.",
-                "决定响度守护何时介入，超过此阈值的声音会被自动压低。\n" +
-                "数值越低越严格，仅较轻的声音会保持完整增益。"),
+        int y = 14;
+        y = AddCard(S.T("Loudness ceiling", "Strop hlasitosti", "响度上限"), _ceiling, 10, 120, ceilingPercent, "%", y,
+            S.T("Decides how soon the watchdog kicks in. Anything louder than this limit gets pulled down.",
+                "Určuje, jak brzy hlídač zabere. Zvuk hlasitější než tahle mez se stáhne.",
+                "决定响度守护何时介入，超过此阈值的声音会被自动压低；数值越低越严格。"),
             S.T("Output loudness ceiling (10–120 %, default 100 %).\n" +
                 "100 % means a boosted app never plays louder than an unboosted app at full level.\n" +
                 "Lower values trigger earlier and keep only quiet sounds boosted.",
@@ -57,13 +56,10 @@ internal sealed class WatchdogSettingsForm : Form
                 "100% 表示即使应用被放大，最终输出也不会超过原满音量（防枪声/爆音）；\n" +
                 "数值越低介入越早，仅轻声细节享受完整放大增益。"));
 
-        Add(S.T("Lowest volume", "Nejnižší hlasitost", "最低音量下限"), _floor, 10, 100, floorPercent, "%", 82,
-            S.T("How far down the watchdog may pull. 100 % = never below the original\n" +
-                "volume, so it only watches boosted apps. Lower = watches all of them.",
-                "Kam až smí hlídač stáhnout. 100 % = nikdy pod původní hlasitost,\n" +
-                "takže hlídá jen zesílené aplikace. Níž = hlídá i nezesílené.",
-                "限制响度守护最多可将音量压低到多少。100% 表示绝不低于原始音量，\n" +
-                "仅守护已放大的应用；调低则同时对未放大的应用生效。"),
+        y = AddCard(S.T("Lowest volume", "Nejnižší hlasitost", "最低音量下限"), _floor, 10, 100, floorPercent, "%", y,
+            S.T("How far down the watchdog may pull. 100 % = boosted apps only; lower = watches all apps.",
+                "Kam až smí hlídač stáhnout. 100 % = jen zesílené aplikace; níž = hlídá všechny.",
+                "限制最多可压低到的音量。100% 仅回收额外增益；调低则同时守护未放大应用。"),
             S.T("Minimum gain floor the watchdog is allowed to duck down to (10–100 %, default 100 %).\n" +
                 "At 100 % it only pulls back added boost and never lowers unboosted apps.\n" +
                 "Below 100 % it also protects unboosted apps from sudden loud spikes.",
@@ -74,13 +70,10 @@ internal sealed class WatchdogSettingsForm : Form
                 "设为 100% 时仅回收超出的放大增益，绝不压低原始音量；\n" +
                 "低于 100% 时会对所有应用（包括未放大应用）进行动态防爆音压限。"));
 
-        Add(S.T("Attack", "Nájezd útlumu", "压限响应时间"), _attack, 1, 500, attackMs, "ms", 150,
-            S.T("How fast it grabs. Shorter catches sharp sounds too, but can be\n" +
-                "heard as a click. Below 16 ms the sampling period decides anyway.",
-                "Jak rychle hlídač zabere. Kratší chytí i ostré zvuky, ale může být\n" +
-                "slyšet jako cvaknutí. Pod 16 ms už rozhoduje perioda vzorkování.",
-                "音量压低的速度。数值越小越能快速压住突发爆音，但过短可能听出\n" +
-                "轻微咔嗒声；低于 16 ms 时受限于采样周期。"),
+        y = AddCard(S.T("Attack", "Nájezd útlumu", "压限响应时间"), _attack, 1, 500, attackMs, "ms", y,
+            S.T("How fast it grabs sharp sounds. Shorter catches peaks faster; below 16 ms is timer-bound.",
+                "Jak rychle hlídač zabere. Kratší chytí ostré zvuky rychleji; pod 16 ms rozhoduje časovač.",
+                "检测到强音后的压低速度。数值越小反应越快，低于 16 ms 受限于系统采样周期。"),
             S.T("How fast ducking reaches full attenuation when a loud sound hits (1–500 ms, default 100 ms).\n" +
                 "Shorter catches sharp transients faster but may sound clicky; below 16 ms is limited by the WinForms timer (~15.6 ms).",
                 "Jak rychle útlum plně nastoupí při hlasitém zvuku (1–500 ms, výchozí 100 ms).\n" +
@@ -88,13 +81,10 @@ internal sealed class WatchdogSettingsForm : Form
                 "检测到强音后音量完全压低到目标值所需的时间（范围 1–500 ms，默认 100 ms）。\n" +
                 "数值越小越能瞬间压住突发尖锐爆音，但过短可能产生轻微咔嗒声；低于 16 ms 时受限于系统采样周期（约 15.6 ms）。"));
 
-        Add(S.T("Release", "Návrat hlasitosti", "音量恢复时间"), _release, 100, 3000, releaseMs, "ms", 218,
-            S.T("How fast the volume comes back. A short release pumps on dense\n" +
-                "material — the volume breathes up and down.",
-                "Jak rychle se hlasitost vrátí. Krátký návrat u hutné zvukové\n" +
-                "kulisy pumpuje - hlasitost dýchá nahoru a dolů.",
-                "强音过后音量回升的速度。数值过短时，在密集音频场景下可能出现\n" +
-                "明显的“抽吸”忽大忽小感。"),
+        y = AddCard(S.T("Release", "Návrat hlasitosti", "音量恢复时间"), _release, 100, 3000, releaseMs, "ms", y,
+            S.T("How fast volume recovers after loud audio ends. Too short can sound pumpy.",
+                "Jak rychle se hlasitost vrátí po odeznění hluku. Krátký čas může pumpovat.",
+                "强音过后音量回升的速度。数值过短在密集音频下可能产生“抽吸”忽大忽小感。"),
             S.T("How fast gain returns to your slider setting after the loud sound ends (100–3000 ms, default 1000 ms).\n" +
                 "Too short causes audible pumping/breathing; longer values sound smoother.",
                 "Jak rychle se zesílení vrátí na nastavenou hodnotu po odeznění hluku (100–3000 ms, výchozí 1000 ms).\n" +
@@ -102,13 +92,10 @@ internal sealed class WatchdogSettingsForm : Form
                 "强音结束后音量回升至设定增益所需的时间（范围 100–3000 ms，默认 1000 ms，步进 50 ms）。\n" +
                 "时间过短容易在连续音效中产生明显的忽大忽小“抽吸感”；时间较长则过渡更自然平滑。"));
 
-        Add(S.T("Transition shape", "Plynulost přechodu", "过渡曲线平滑度"), _smoothness, 0, 100, smoothnessPercent, "%", 286,
-            S.T("The shape of the transition, not its length. 0 % = even ramp, arrives\n" +
-                "exactly on time. 100 % = soft exponential attack and decay.",
-                "Tvar přechodu, ne jeho délka. 0 % = rovnoměrná rampa, dojede přesně\n" +
-                "v zadaném čase. 100 % = měkký exponenciální náběh i doběh.",
-                "控制音量变化的曲线形状（不改变时长）。0% 为匀速线性过渡，准时到达；\n" +
-                "100% 为柔和的指数级平滑起落。"),
+        y = AddCard(S.T("Transition shape", "Plynulost přechodu", "过渡曲线平滑度"), _smoothness, 0, 100, smoothnessPercent, "%", y,
+            S.T("Curve shape without changing duration: 0 % linear ramp, 100 % soft exponential.",
+                "Tvar přechodu bez změny délky: 0 % rovnoměrná rampa, 100 % měkká exponenciála.",
+                "控制音量变化曲线形状（不改总时长）：0% 为匀速线性，100% 为柔和指数平滑。"),
             S.T("Blends between linear ramp and exponential curve without changing Attack/Release times (0–100 %, default 100 %).\n" +
                 "0 % = constant-speed linear ramp (hits target exactly on time, sharper corners).\n" +
                 "100 % = smooth exponential curve (fast initial response, soft landing).",
@@ -121,41 +108,50 @@ internal sealed class WatchdogSettingsForm : Form
 
         _release.Increment = 50;
 
-        // posledni napoveda konci na 286 + 26 + 34 = 346, takze az odtud
-        var separator = new Label
+        // 实时预览卡片
+        var previewCard = new RoundedCard
         {
-            BorderStyle = BorderStyle.Fixed3D,
-            Bounds = new Rectangle(16, 352, 436, 2),
+            Bounds = new Rectangle(16, y + 4, 540, 62),
+            FillColor = UiTheme.AccentBlueSoft,
+            BorderColor = Color.FromArgb(204, 222, 250),
         };
+        _scope.SetBounds(14, 10, 512, 22);
+        _scope.BackColor = UiTheme.AccentBlueSoft;
+        _scope.Font = UiTheme.CreateFont(8.5f, FontStyle.Bold);
 
-        _scope.SetBounds(16, 362, 436, 18);
-        _scope.Font = new Font("Microsoft YaHei UI", 8.25f, FontStyle.Bold);
+        _preview.SetBounds(14, 33, 512, 22);
+        _preview.BackColor = UiTheme.AccentBlueSoft;
+        _preview.ForeColor = UiTheme.TextSecondary;
+        _preview.Font = UiTheme.CreateFont(8f);
 
-        _preview.SetBounds(16, 382, 436, 18);
-        _preview.ForeColor = Color.FromArgb(90, 90, 90);
-        _preview.Font = new Font("Microsoft YaHei UI", 8.25f);
+        previewCard.Controls.AddRange(new Control[] { _scope, _preview });
 
-        var ok = new Button
-        {
-            Text = S.T("OK", "OK", "确定"),
-            DialogResult = DialogResult.OK,
-            Left = 292, Top = 404, Width = 80,
-        };
-        var cancel = new Button
-        {
-            Text = S.T("Cancel", "Zrušit", "取消"),
-            DialogResult = DialogResult.Cancel,
-            Left = 378, Top = 404, Width = 80,
-        };
-        var reset = new Button
+        int btnY = y + 78;
+        var reset = new ModernButton
         {
             Text = S.T("Defaults", "Výchozí", "恢复默认"),
-            Left = 16, Top = 404, Width = 88,
+            Variant = ButtonVariant.Secondary,
+            Bounds = new Rectangle(16, btnY, 114, 34),
         };
         reset.Click += (_, _) =>
         {
             _ceiling.Value = 100; _floor.Value = 100;
             _attack.Value = 100; _release.Value = 1000; _smoothness.Value = 100;
+        };
+
+        var ok = new ModernButton
+        {
+            Text = S.T("OK", "OK", "确定"),
+            Variant = ButtonVariant.Primary,
+            DialogResult = DialogResult.OK,
+            Bounds = new Rectangle(356, btnY, 96, 34),
+        };
+        var cancel = new ModernButton
+        {
+            Text = S.T("Cancel", "Zrušit", "取消"),
+            Variant = ButtonVariant.Secondary,
+            DialogResult = DialogResult.Cancel,
+            Bounds = new Rectangle(460, btnY, 96, 34),
         };
 
         _tips.SetToolTip(_scope, S.T(
@@ -173,7 +169,7 @@ internal sealed class WatchdogSettingsForm : Form
         _tips.SetToolTip(ok, S.T("Save and apply watchdog settings immediately.", "Uloží a ihned použije nastavení hlídače.", "保存并立即应用响度守护参数。"));
         _tips.SetToolTip(cancel, S.T("Close without saving changes.", "Zavře okno bez uložení změn.", "放弃本次修改并关闭窗口。"));
 
-        Controls.AddRange(new Control[] { separator, _scope, _preview, ok, cancel, reset });
+        Controls.AddRange(new Control[] { previewCard, ok, cancel, reset });
         AcceptButton = ok;
         CancelButton = cancel;
 
@@ -182,31 +178,65 @@ internal sealed class WatchdogSettingsForm : Form
         UpdatePreview();
     }
 
-    private void Add(string caption, NumericUpDown box, int min, int max, int value,
-                     string unit, int top, string help, string tooltip)
+    protected override void OnHandleCreated(EventArgs e)
     {
-        var label = new Label { Text = caption, Left = 16, Top = top + 2, Width = 120 };
-        box.SetBounds(140, top, 70, 24);
+        base.OnHandleCreated(e);
+        UiDraw.ApplyDwmChrome(this, UiTheme.CanvasBg);
+    }
+
+    private int AddCard(string caption, NumericUpDown box, int min, int max, int value,
+                        string unit, int top, string help, string tooltip)
+    {
+        var card = new RoundedCard
+        {
+            Bounds = new Rectangle(16, top, 540, 82),
+            FillColor = UiTheme.CardBg,
+            BorderColor = UiTheme.Border,
+        };
+
+        var label = new Label
+        {
+            Text = caption,
+            Bounds = new Rectangle(14, 10, 360, 22),
+            BackColor = UiTheme.CardBg,
+            ForeColor = UiTheme.TextPrimary,
+            Font = UiTheme.CreateFont(9.25f, FontStyle.Bold),
+        };
+
+        var helpLabel = new Label
+        {
+            Text = help,
+            Bounds = new Rectangle(14, 34, 384, 42),
+            BackColor = UiTheme.CardBg,
+            ForeColor = UiTheme.TextMuted,
+            Font = UiTheme.CreateFont(7.8f),
+        };
+
+        box.SetBounds(408, 27, 80, 26);
         box.Minimum = min;
         box.Maximum = max;
         box.Value = Math.Clamp(value, min, max);
         box.TextAlign = HorizontalAlignment.Right;
-        var unitLabel = new Label { Text = unit, Left = 216, Top = top + 2, Width = 30 };
-        var helpLabel = new Label
+        box.BorderStyle = BorderStyle.FixedSingle;
+
+        var unitLabel = new Label
         {
-            Text = help,
-            Left = 16,
-            Top = top + 26,
-            Width = 436,
-            Height = 34,
-            ForeColor = Color.FromArgb(110, 110, 110),
-            Font = new Font("Microsoft YaHei UI", 8f),
+            Text = unit,
+            Bounds = new Rectangle(494, 30, 40, 22),
+            BackColor = UiTheme.CardBg,
+            ForeColor = UiTheme.TextSecondary,
+            Font = UiTheme.CreateFont(8.5f, FontStyle.Bold),
         };
+
+        _tips.SetToolTip(card, tooltip);
         _tips.SetToolTip(label, tooltip);
         _tips.SetToolTip(box, tooltip);
         _tips.SetToolTip(unitLabel, tooltip);
         _tips.SetToolTip(helpLabel, tooltip);
-        Controls.AddRange(new Control[] { label, box, unitLabel, helpLabel });
+
+        card.Controls.AddRange(new Control[] { label, helpLabel, box, unitLabel });
+        Controls.Add(card);
+        return top + 90;
     }
 
     protected override void Dispose(bool disposing)
@@ -226,28 +256,26 @@ internal sealed class WatchdogSettingsForm : Form
             ? S.T("Watches every app in the mixer, boosted or not.",
                   "Hlídá všechny aplikace ve směšovači, i nezesílené.",
                   "将守护混音器中的所有应用（包括未放大的应用）。")
-            : S.T("Watches boosted apps only — it takes back boost but never goes below 100 %.",
+            : S.T("Watches boosted apps only — takes back boost, never goes below 100 %.",
                   "Hlídá jen zesílené aplikace — ubírá boost, ale nejde pod 100 %.",
                   "仅守护已放大的应用 — 只回收额外增益，绝不低于 100%。");
-        _scope.ForeColor = everything ? Color.FromArgb(180, 100, 15) : Color.FromArgb(40, 110, 60);
+        _scope.ForeColor = everything ? UiTheme.WarnAmber : UiTheme.AccentTeal;
 
-        // Od jake hlasitosti zvuku uz hlidac zacne ubirat. U zesilene aplikace
-        // se boost pricita, u nezesilene se prah rovna primo stropu.
         double ceiling = (double)_ceiling.Value / 100.0;
         double gain = everything ? 1.0 : 1.5;
         double triggerPeak = Math.Min(1.0, ceiling / gain);
         double db = 20.0 * Math.Log10(Math.Max(triggerPeak, 1e-6));
 
         string subject = everything
-            ? S.T("an app at 100 %", "aplikace na 100 %", "音量 100% 的应用")
-            : S.T("an app at 150 %", "aplikace na 150 %", "增益 150% 的应用");
+            ? S.T("app at 100 %", "aplikace na 100 %", "100% 音量应用")
+            : S.T("app at 150 %", "aplikace na 150 %", "150% 增益应用");
 
         _preview.Text = S.T(
             FormattableString.Invariant(
-                $"Example: {subject} → the watchdog starts pulling from level {triggerPeak:0.00} ({db:0.0} dBFS)."),
+                $"Example: {subject} → ducks above level {triggerPeak:0.00} ({db:0.0} dBFS)."),
             FormattableString.Invariant(
-                $"Příklad: {subject} → hlídač zabere od hlasitosti {triggerPeak:0.00} ({db:0.0} dBFS)."),
+                $"Příklad: {subject} → zabere od úrovně {triggerPeak:0.00} ({db:0.0} dBFS)."),
             FormattableString.Invariant(
-                $"示例：{subject} → 当电平达到 {triggerPeak:0.00} ({db:0.0} dBFS) 时开始自动压限。"));
+                $"示例：{subject} → 电平达到 {triggerPeak:0.00} ({db:0.0} dBFS) 时触发压限。"));
     }
 }
