@@ -29,18 +29,19 @@ internal static class Program
 
         var form = new MainForm();
 
-        // Pojistka pro necekane konce: preamp nesmi zustat zvednuty a aplikace
-        // ztlumene, jinak by uzivateli zustal rozhozeny zvuk. Pri beznem
-        // ukonceni i pri vypinani Windows uz je predani hotove a tohle nic
-        // nedela - HandOff se provede jen jednou.
+        // 进程真正退出或非托管致命异常时兜底交还音量控制，确保 APO Preamp 归零
         AppDomain.CurrentDomain.ProcessExit += (_, _) => SafeRestore(form);
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => SafeRestore(form);
+
+        // UI 线程可恢复异常（例如临时文件 I/O 或 COM 瞬断）严禁误调 HandOff() 永久锁死音频引擎
         Application.ThreadException += (_, e) =>
         {
-            SafeRestore(form);
             MessageBox.Show(
-                S.T("Unexpected error:\n\n", "Neočekávaná chyba:\n\n", "发生意外错误：\n\n") + e.Exception.Message,
+                S.T("Unexpected error (audio engine kept running):\n\n",
+                    "Neočekávaná chyba (audio engine běží dál):\n\n",
+                    "发生意外错误（音频引擎仍在运行，可继续使用）：\n\n") + e.Exception.Message,
                 S.T("App Amplifier", "Zesilovač aplikací", "应用音量放大器"),
-                MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
         };
 
         Application.Run(form);

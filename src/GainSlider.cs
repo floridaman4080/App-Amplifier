@@ -21,6 +21,8 @@ internal sealed class GainSlider : Control
     private float _peakLevel;
     private int _ceilingMark;
     private bool _showPeak = true;
+    private bool _readOnly;
+    private bool _dimmed;
     private bool _dragging;
     private bool _hovered;
 
@@ -137,6 +139,32 @@ internal sealed class GainSlider : Control
         }
     }
 
+    /// <summary>只读状态（锁定或忽略时禁止鼠标拖动、滚轮与方向键修改）。</summary>
+    public bool ReadOnly
+    {
+        get => _readOnly;
+        set
+        {
+            if (_readOnly == value) return;
+            _readOnly = value;
+            if (_readOnly) _dragging = false;
+            Cursor = _readOnly ? Cursors.Default : Cursors.Hand;
+            Invalidate();
+        }
+    }
+
+    /// <summary>淡化状态（应用已忽略/不接管时以柔和灰色展示，直观反馈未接管）。</summary>
+    public bool Dimmed
+    {
+        get => _dimmed;
+        set
+        {
+            if (_dimmed == value) return;
+            _dimmed = value;
+            Invalidate();
+        }
+    }
+
     // ------------------------------------------------------------------
 
     // draha sedi mirne nad stredem, aby se nad ni veslo cislo aktualni hodnoty
@@ -159,10 +187,12 @@ internal sealed class GainSlider : Control
     // pri kazdem prekresleni, tedy stovky pisem a stetcu za sekundu - to je
     // presne to, po cem aplikace casem zacne skubat.
     private static readonly SolidBrush TrackBrush = new(Color.FromArgb(226, 232, 240));
+    private static readonly SolidBrush DimmedFillBrush = new(Color.FromArgb(196, 205, 218));
     private static readonly SolidBrush BoostBrush = new(Color.FromArgb(16, 152, 118));
     private static readonly SolidBrush NormalBrush = new(Color.FromArgb(29, 91, 214));
     private static readonly SolidBrush HeldBrush = new(Color.FromArgb(245, 158, 11));
     private static readonly SolidBrush HandleBrush = new(Color.White);
+    private static readonly SolidBrush HandleLockedBrush = new(Color.FromArgb(241, 245, 249));
     private static readonly SolidBrush HandleShadowBrush = new(Color.FromArgb(28, 15, 23, 42));
     private static readonly SolidBrush PeakLoudBrush = new(Color.FromArgb(230, 239, 68, 68));
     private static readonly SolidBrush PeakWarnBrush = new(Color.FromArgb(220, 253, 224, 71));
@@ -174,6 +204,7 @@ internal sealed class GainSlider : Control
     private static readonly Pen WindowsPen = new(Color.FromArgb(71, 85, 105), 2f);
     private static readonly Pen BoostPen = new(Color.FromArgb(16, 152, 118), 2.5f);
     private static readonly Pen NormalPen = new(Color.FromArgb(29, 91, 214), 2.5f);
+    private static readonly Pen LockedPen = new(Color.FromArgb(100, 116, 139), 2.2f);
     private static readonly Pen FocusPen = new(Color.FromArgb(95, 29, 91, 214), 1.5f);
     private static readonly Pen CeilingPen = new(Color.FromArgb(245, 158, 11), 2f);
 
@@ -208,6 +239,41 @@ internal sealed class GainSlider : Control
         bool boosted = _value > 100;
 
         FillRounded(g, TrackBrush, track, TrackHeight / 2);
+
+        if (_dimmed)
+        {
+            // 忽略/未接管状态：仅展示当前 Windows 混音器真实刻度，明确不干预
+            int winDimX = PercentToX(_windowsPercent);
+            var dimFilled = new Rectangle(track.X, track.Y, Math.Max(0, winDimX - track.X), track.Height);
+            if (dimFilled.Width > 0)
+                FillRounded(g, DimmedFillBrush, dimFilled, TrackHeight / 2);
+
+            if (_maximum > 100)
+            {
+                int unityX = PercentToX(100);
+                g.DrawLine(UnityPen, unityX, track.Y - 4, unityX, track.Bottom + 4);
+            }
+
+            g.DrawLine(WindowsPen, winDimX, track.Y - 2, winDimX, track.Bottom + 2);
+
+            string ignoredTitle = S.T("Bypassed (Windows controls volume)", "Mimo správu (řídí Windows)", "未接管（由系统独立控制）");
+            var titleSize = g.MeasureString(ignoredTitle, _labelFont);
+            g.DrawString(ignoredTitle, _labelFont, WinLabelBrush,
+                Math.Clamp(track.X + (track.Width - titleSize.Width) / 2f, 0, Math.Max(0, Width - titleSize.Width)),
+                track.Y - titleSize.Height - 1);
+
+            int winDimWhole = (int)Math.Round(_windowsPercent);
+            if (winDimWhole != _winLabelValue || _winLabel == null)
+            {
+                _winLabelValue = winDimWhole;
+                _winLabel = S.T($"Win {winDimWhole} %", $"Win {winDimWhole} %", $"系统 {winDimWhole}%");
+                _winLabelSize = g.MeasureString(_winLabel, _smallFont);
+            }
+            g.DrawString(_winLabel, _smallFont, WinLabelBrush,
+                Math.Clamp(winDimX - _winLabelSize.Width / 2, 0, Width - _winLabelSize.Width),
+                track.Bottom + 4);
+            return;
+        }
 
         // vyplneni po aktualni hodnotu; nad 100 % zezelena, at je boost videt
         var filled = new Rectangle(track.X, track.Y, Math.Max(0, valueX - track.X), track.Height);
@@ -283,16 +349,16 @@ internal sealed class GainSlider : Control
             Math.Clamp(PercentToX(_currentPercent) - _curLabelSize.Width / 2, 0, Width - _curLabelSize.Width),
             track.Y - _curLabelSize.Height - 1);
 
-        // jezdec (带轻阴影与悬停微放大)
-        int hr = (_hovered || _dragging) ? HandleRadius + 1 : HandleRadius;
+        // jezdec (带轻阴影与悬停微放大；锁定时呈静态灰蓝边框)
+        int hr = (!_readOnly && (_hovered || _dragging)) ? HandleRadius + 1 : HandleRadius;
         var shadow = new Rectangle(valueX - hr, track.Y + track.Height / 2 - hr + 1, hr * 2, hr * 2);
         g.FillEllipse(HandleShadowBrush, shadow);
 
         var handle = new Rectangle(valueX - hr, track.Y + track.Height / 2 - hr, hr * 2, hr * 2);
-        g.FillEllipse(HandleBrush, handle);
-        g.DrawEllipse(boosted ? BoostPen : NormalPen, handle);
+        g.FillEllipse(_readOnly ? HandleLockedBrush : HandleBrush, handle);
+        g.DrawEllipse(_readOnly ? LockedPen : (boosted ? BoostPen : NormalPen), handle);
 
-        if (Focused) g.DrawEllipse(FocusPen, Rectangle.Inflate(handle, 3, 3));
+        if (Focused && !_readOnly) g.DrawEllipse(FocusPen, Rectangle.Inflate(handle, 3, 3));
     }
 
     /// <summary>切换语言时清空缓存标签并触发重绘。</summary>
@@ -343,7 +409,7 @@ internal sealed class GainSlider : Control
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (e.Button != MouseButtons.Left) return;
+        if (_readOnly || e.Button != MouseButtons.Left) return;
         Focus();
         _dragging = true;
         Value = XToPercent(e.X);
@@ -352,7 +418,7 @@ internal sealed class GainSlider : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_dragging) Value = XToPercent(e.X);
+        if (!_readOnly && _dragging) Value = XToPercent(e.X);
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
@@ -364,6 +430,7 @@ internal sealed class GainSlider : Control
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        if (_readOnly) return;
         Value += Math.Sign(e.Delta) * 5;
     }
 
@@ -373,6 +440,7 @@ internal sealed class GainSlider : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (_readOnly) return;
         switch (e.KeyCode)
         {
             case Keys.Left: Value -= 5; e.Handled = true; break;

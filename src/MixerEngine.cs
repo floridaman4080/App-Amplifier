@@ -4,24 +4,44 @@ using System.Runtime.InteropServices;
 
 namespace ZesilovacAplikaci;
 
-/// <summary>Jedna session (jeden audio stream jedne aplikace).</summary>
+/// <summary>全局设备余量（Headroom）工作模式。</summary>
+internal enum HeadroomMode
+{
+    /// <summary>固定余量模式：余量恒定不变，调单应用或关闭/静音应用绝不影响其他应用。</summary>
+    Fixed = 0,
+
+    /// <summary>动态余量模式：平时保持基础余量，仅当某应用拉高超出时才动态扩展。</summary>
+    Dynamic = 1,
+}
+
+/// <summary>活动音频输出设备及其 Equalizer APO 挂载状态。</summary>
+internal sealed class OutputDeviceSlot
+{
+    public string DeviceId;
+    public string FriendlyName;
+    public IAudioSessionManager2 Manager;
+    public EndpointApoState ApoState;
+    public bool IsDefault;
+}
+
+/// <summary>单个音频会话句柄（一个应用可同时拥有多个会话）。</summary>
 internal sealed class SessionHandle
 {
     public IAudioSessionControl2 Control;
     public ISimpleAudioVolume Volume;
     public IAudioMeterInformation Meter;
     public string InstanceId;
+    public string DeviceId;
+    public string DeviceName;
+    public EndpointApoState DeviceApoState;
     public int ProcessId;
     public bool IsSystemSounds;
     public bool Seen;
 
-    /// <summary>Naposledy zapsana hlasitost. Setri COM volani pri rychlem hlidani.</summary>
+    /// <summary>最近一次写入该会话的 Windows 音量，避免高频重复 COM 调用。</summary>
     public float LastSet = -1f;
 
-    /// <summary>
-    /// Session prestala odpovidat. Pri dalsim obnoveni ji zahodime a vytvorime
-    /// znovu - lepsi nez aby tise prestala fungovat.
-    /// </summary>
+    /// <summary>会话 COM 已失效，下次刷新时自动回收重建。</summary>
     public bool Broken;
 
     public AudioSessionState State
@@ -34,10 +54,10 @@ internal sealed class SessionHandle
     }
 }
 
-/// <summary>Aplikace tak, jak ji vidi uzivatel ve smesovaci (muze mit vic session).</summary>
+/// <summary>混音器列表中的单个应用条目。</summary>
 internal sealed class AppEntry
 {
-    public string Key;                 // cesta k .exe (mala pismena) nebo "@system"
+    public string Key;                 // .exe 小写完整路径或 "@system"
     public string DisplayName;
     public string ExePath;
     public Icon Icon;
@@ -45,81 +65,85 @@ internal sealed class AppEntry
 
     public readonly List<SessionHandle> Sessions = new();
 
-    /// <summary>Uzivatelem pozadovane zesileni. 1.0 = 100 %.</summary>
+    /// <summary>用户设定的目标增益（1.0 = 100%）。</summary>
     public double Gain = 1.0;
     public bool Muted;
 
-    /// <summary>Spicka pro metr, uz prepocitana na skutecne slysenou hlasitost.</summary>
+    /// <summary>锁定音量：禁止拖动滑块，且「全部重置为 100%」时跳过该应用。</summary>
+    public bool Locked;
+
+    /// <summary>忽略此应用（不接管）：本程序绝不读写其 Windows 会话音量，也不参与全局余量计算。</summary>
+    public bool Ignored;
+
+    /// <summary>仅动态余量模式有效：不推高全局设备余量，滑块自动封顶在当前已有余量内。</summary>
+    public bool NoPushHeadroom;
+
+    /// <summary>经有效增益换算后的实时听感峰值（0–1），用于电平表绘制。</summary>
     public float Peak;
 
-    /// <summary>Surova spicka streamu aplikace (0-1), nezavisla na hlasitosti i preampu.</summary>
+    /// <summary>应用原始未缩放峰值（0–1）。</summary>
     public float RawPeak;
 
-    /// <summary>
-    /// Zesileni, ktere hlidac prave povoluje. Pri tichem zvuku se rovna Gain,
-    /// pri hlasitem klesa k 1.0, aby vysledek neprelezl strop.
-    /// </summary>
+    /// <summary>响度守护当前放行的瞬时增益。</summary>
     public double DuckGain = 1.0;
 
-    /// <summary>True, kdyz hlidac prave ubira (pro zobrazeni v UI).</summary>
+    /// <summary>响度守护当前是否正在压限。</summary>
     public bool IsDucking;
 
-    /// <summary>Hlasitost, kterou u teto aplikace ukazuje smesovac Windows (0-1).</summary>
+    /// <summary>该应用当前在 Windows 音量合成器中的真实会话音量（0–1）。</summary>
     public float WindowsVolume = 1f;
 
-    /// <summary>
-    /// Jak silne smi hlidac zasahovat prave do teto aplikace. 1.0 = plny zasah,
-    /// 0.0 = aplikace se nehlida vubec. Mezilehle hodnoty ubiraji jen odpovidajici
-    /// cast toho, co by hlidac jinak ubral - na nekterych aplikacich je totiz
-    /// automaticke stahovani hlasitosti neprijemne.
-    /// </summary>
+    /// <summary>响度守护作用于该应用的强度（0.0 = 不守护，1.0 = 完整守护）。</summary>
     public double WatchdogStrength = 1.0;
+
+    /// <summary>该应用是否存在至少一个会话位于已生效 APO 的输出设备上。</summary>
+    public bool OnApoDevice;
+
+    /// <summary>该应用主要输出设备的友好名称（用于界面提示）。</summary>
+    public string PrimaryDeviceName;
 
     public bool HasActiveSession => Sessions.Any(s => s.State == AudioSessionState.Active);
 }
 
 /// <summary>
-/// Drzi stav smesovace a prepocitava rozdeleni:
-///   preamp (APO, spolecny pro cele zarizeni)  x  session volume (per aplikace)
-///   = vysledne zesileni aplikace, ktere muze prekrocit 100 %.
+/// 核心音频混音引擎：管理所有音频输出设备上的会话音量、Equalizer APO 前级余量与响度守护。
+///
+/// 核心关系：
+/// - 在已挂载 APO 的输出设备上：最终听感 = APO 设备余量(Headroom) × 会话音量(Gain / Headroom) = Gain。
+/// - 在未挂载 APO 的输出设备上：默认原生 0–100% 独立控制（互不压低）；仅在显式开启比例模式时才使用独立比例余量。
+/// - 固定余量模式下 Headroom 恒定，单应用增减/关闭/静音绝不影响其他应用且零 APO 重载。
 /// </summary>
 internal sealed class MixerEngine : IDisposable
 {
-    /// <summary>Strop zesileni. 400 % = +12 dB, coz uz je ve sluchatkach dost.</summary>
+    /// <summary>增益硬上限：400% (+12 dB)。</summary>
     public const int MaxGainPercent = 400;
 
+    // PKEY_Device_FriendlyName = {a45c254e-df1c-4efd-8020-67d146a850e0}, 14
+    private static readonly PropertyKey PkeyDeviceFriendlyName =
+        new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 14);
+
     private readonly PreampBackend _preamp;
-    private readonly List<IAudioSessionManager2> _managers = new();
+    private readonly List<OutputDeviceSlot> _devices = new();
+    private readonly Dictionary<string, OutputDeviceSlot> _devicesById = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AppEntry> _apps = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Icon> _iconCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _friendlyNameCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _metadataRequested = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, SessionHandle> _byInstance = new(StringComparer.Ordinal);
     private readonly Dictionary<int, string> _pathCache = new();
-    private readonly List<SessionWatcher> _watchers = new();
+    private readonly List<(IAudioSessionManager2 Manager, SessionWatcher Watcher)> _watchers = new();
     private Guid _eventContext = Guid.NewGuid();
     private bool _managersReady;
-
-    /// <summary>
-    /// Rizeni uz bylo predano zpet systemu. Od te chvile se na session nesaha -
-    /// ani z casovacu, ani z pojistky pri ukonceni procesu. Kazde dalsi COM
-    /// volani by uz jen zdrzovalo vypinani.
-    /// </summary>
     private bool _handedOff;
 
     public MixerEngine(PreampBackend preamp) { _preamp = preamp; }
 
-    /// <summary>Vystreli, kdyz se objevi nova session - UI se ma prekreslit.</summary>
+    /// <summary>当系统新增音频会话时触发，通知 UI 刷新列表。</summary>
     public event Action SessionsChanged;
 
-    /// <summary>后台线程完成某个 exe 的图标与 PE 版本名称提取后触发（需封送回 UI 线程应用）。</summary>
+    /// <summary>后台线程完成 exe 图标与版本名称提取后触发（需封送回 UI 线程应用）。</summary>
     public event Action<string, string, Icon> AppMetadataLoaded;
 
-    /// <summary>
-    /// Callback z audio enginu pri vzniku nove session. Bezi na cizim COM
-    /// vlakne. Hlasitost srovnavame hned tady, aby aplikace, ktera se prave
-    /// spustila, nedostala plny preamp do usi driv, nez dobehne refresh.
-    /// </summary>
     private sealed class SessionWatcher : IAudioSessionNotification
     {
         private readonly Action<IAudioSessionControl> _onCreated;
@@ -134,87 +158,262 @@ internal sealed class MixerEngine : IDisposable
 
     private void OnSessionCreated(IAudioSessionControl session)
     {
-        // Tady se zamerne nesmi delat vubec nic krome oznameni.
-        //
-        // Audio engine tenhle callback vola se svym vlastnim zamkem v ruce a
-        // dokumentace zakazuje z nej volat zpet do session API nebo cokoli
-        // blokujiciho. Drive se odsud cetlo PID a rovnou zapisovala hlasitost -
-        // to je presne ta cesta, kde se nase vlakno zablokuje na zamku audio
-        // enginu, zatimco engine ceka na nase vlakno. Vysledkem je zatuhla
-        // aplikace, se kterou nejde nic delat.
-        //
-        // Hlasitost nove session srovna Apply() hned pri nasledujicim obnoveni
-        // seznamu, tedy o par milisekund pozdeji.
+        // 严禁在 WASAPI 回调线程内反调 COM 会话 API，防止与音频引擎锁死；仅发异步刷新通知
         SessionsChanged?.Invoke();
     }
 
     public IEnumerable<AppEntry> Apps => _apps.Values;
+    public IReadOnlyList<OutputDeviceSlot> Devices => _devices;
+    public PreampBackend Preamp => _preamp;
 
-    /// <summary>Pocty pro diagnostiku - odhali, jestli neco pribyva a neuklizi se.</summary>
     public string DiagnosticCounts
     {
         get
         {
             int sessions = 0;
             foreach (var a in _apps.Values) sessions += a.Sessions.Count;
-            return $"app {_apps.Count} | sess {sessions} | idx {_byInstance.Count} " +
+            return $"dev {_devices.Count} | app {_apps.Count} | sess {sessions} | idx {_byInstance.Count} " +
                    $"| path {_pathCache.Count} | ikon {_iconCache.Count}";
         }
     }
 
-    public PreampBackend Preamp => _preamp;
+    // ------------------------------------------------------------------
+    // 余量策略与设备 APO 配置
+    // ------------------------------------------------------------------
 
-    /// <summary>
-    /// Rezerva, kterou si aplikace drzi sama, i kdyz zadny slider neni zvednuty.
-    /// Diky ni funguji hodnoty az do teto meze okamzite a nezalezi na tom, co ma
-    /// uzivatel prave v config.txt. Vychozich 3,5 dB odpovida 150 %.
-    /// </summary>
-    public double BaseHeadroomDb { get; set; } = 3.5;
+    /// <summary>余量工作模式：默认固定余量（互不压低、零重载）。</summary>
+    public HeadroomMode Mode { get; set; } = HeadroomMode.Fixed;
 
-    /// <summary>
-    /// 是否将已保存（包含当前已关闭应用）的最高增益纳入设备余量计算，
-    /// 避免关闭某个高增益应用后其他应用的 Windows 混音器音量突然回弹。
-    /// </summary>
+    /// <summary>固定余量模式下的设备总余量倍率（默认 2.0 = 200% / +6.0 dB）。</summary>
+    public double FixedHeadroomGain { get; set; } = 2.0;
+
+    /// <summary>动态余量模式下的基础余量倍率（默认 1.5 = 150% / +3.5 dB）。</summary>
+    public double DynamicBaseGain { get; set; } = 1.5;
+
+    /// <summary>动态余量模式下是否保留历史最高增益以防关闭应用后余量回弹。</summary>
     public bool RememberHeadroom { get; set; } = true;
 
-    /// <summary>历史配置中记住的最高应用增益（1.0 = 100%）。</summary>
+    /// <summary>动态余量模式下历史保存的最高应用增益（1.0 = 100%）。</summary>
     public double RememberedMaxGain { get; set; } = 1.0;
 
-    /// <summary>Kolikrat je potreba zvednout cele zarizeni, aby se nejhlasitejsi app vesla.</summary>
+    /// <summary>是否按输出设备隔离 APO 作用域（默认开启：未挂载 APO 的副设备不受主耳机余量连坐压小）。</summary>
+    public bool IsolateByDevice { get; set; } = true;
+
+    /// <summary>
+    /// 未挂载 APO 设备上的超 100% 策略：
+    /// false（默认）= 原生 0–100% 独立控制，绝不压低其他应用；
+    /// true = 显式启用比例放大模式（通过压低未忽略的其他应用实现相对放大）。
+    /// </summary>
+    public bool NoApoRatioMode { get; set; }
+
+    /// <summary>当前 APO 设备的实时余量倍率（>= 1.0）。</summary>
     public double Headroom { get; private set; } = 1.0;
+
+    /// <summary>当前未挂载 APO 设备的独立比例余量倍率（原生模式下恒为 1.0）。</summary>
+    public double RatioHeadroom { get; private set; } = 1.0;
 
     public double HeadroomDb => PreampBackend.GainToDb(Headroom);
 
-    /// <summary>True pokud headroom neni z APO, ale musi ho dodat uzivatel na hardwaru.</summary>
-    public bool HeadroomIsVirtual => !_preamp.IsAvailable;
+    /// <summary>默认播放设备的 ID、名称与真实 APO 挂载状态。</summary>
+    public string DefaultDeviceId { get; private set; }
+    public string DefaultDeviceName { get; private set; }
+    public EndpointApoState DefaultDeviceApoState { get; private set; } = EndpointApoState.NotInstalled;
+
+    /// <summary>当前是否存在至少一个真实启用了 Equalizer APO 的活动播放设备。</summary>
+    public bool AnyDeviceHasEffectiveApo =>
+        _preamp.IsAvailable && (!IsolateByDevice || _devices.Any(d => IsEffectiveApo(d.ApoState)));
+
+    /// <summary>默认播放设备是否正在走有效的 APO 放大链路。</summary>
+    public bool DefaultDeviceUsesApo =>
+        _preamp.IsAvailable && (!IsolateByDevice || IsEffectiveApo(DefaultDeviceApoState));
+
+    public static bool IsEffectiveApo(EndpointApoState state) =>
+        state is EndpointApoState.Active or EndpointApoState.Unknown;
+
+    /// <summary>判断某应用当前是否处于 APO 放大链路下。</summary>
+    public bool UsesApoPipeline(AppEntry app)
+    {
+        if (!_preamp.IsAvailable) return false;
+        if (!IsolateByDevice) return true;
+        return app != null && app.OnApoDevice;
+    }
+
+    /// <summary>获取某应用在当前模式下的实时缩放分母。</summary>
+    public double GetAppHeadroom(AppEntry app)
+    {
+        if (UsesApoPipeline(app)) return Headroom;
+        return NoApoRatioMode ? RatioHeadroom : 1.0;
+    }
+
+    /// <summary>计算某应用当前允许拖动的最大增益百分比（受设备 APO 状态与「不推高全局余量」约束）。</summary>
+    public int GetAppMaxGainPercent(AppEntry app, int globalLimitPercent)
+    {
+        int limit = Math.Clamp(globalLimitPercent, 100, MaxGainPercent);
+        if (app == null) return limit;
+
+        bool apo = UsesApoPipeline(app);
+        if (!apo && !NoApoRatioMode)
+            return 100; // 未挂载 APO 且为原生模式：上限严格 100%，不压低其他应用
+
+        if (Mode == HeadroomMode.Fixed)
+            return (int)Math.Clamp(Math.Round(FixedHeadroomGain * 100.0), 100, MaxGainPercent);
+
+        // 动态模式下，勾选「不推高全局余量」时封顶在当前已有余量
+        if (app.NoPushHeadroom)
+        {
+            double cur = apo ? Headroom : RatioHeadroom;
+            return (int)Math.Clamp(Math.Floor(cur * 100.0 + 0.001), 100, limit);
+        }
+
+        return limit;
+    }
 
     // ------------------------------------------------------------------
-    // Enumerace
+    // 设备枚举与会话刷新
     // ------------------------------------------------------------------
 
     private void EnsureManagers()
     {
         if (_managersReady) return;
-
-        var enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(
-            Type.GetTypeFromCLSID(ComGuids.MMDeviceEnumerator));
-
-        if (enumerator.EnumAudioEndpoints(EDataFlow.Render, NativeMethods.DEVICE_STATE_ACTIVE,
-                out var devices) != 0) return;
-
-        devices.GetCount(out int count);
-        for (int i = 0; i < count; i++)
-        {
-            if (devices.Item(i, out var device) != 0) continue;
-            var iid = ComGuids.IAudioSessionManager2;
-            if (device.Activate(ref iid, NativeMethods.CLSCTX_ALL, IntPtr.Zero, out object mgr) != 0) continue;
-            _managers.Add((IAudioSessionManager2)mgr);
-        }
-
-        _managersReady = _managers.Count > 0;
+        ScanDevices(initial: true);
+        _managersReady = _devices.Count > 0;
     }
 
-    /// <summary>Znovu nacte seznam session ze vsech aktivnich vystupu.</summary>
+    /// <summary>重新探测活动输出设备、默认播放设备及各端点的 Equalizer APO 挂载状态。</summary>
+    public void RefreshDeviceApoStates()
+    {
+        if (_handedOff) return;
+        ScanDevices(initial: false);
+        foreach (var app in _apps.Values)
+            UpdateAppDeviceFlags(app);
+    }
+
+    private void ScanDevices(bool initial)
+    {
+        IMMDeviceEnumerator enumerator = null;
+        try
+        {
+            enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(
+                Type.GetTypeFromCLSID(ComGuids.MMDeviceEnumerator));
+            if (enumerator == null) return;
+
+            // 先获取默认多媒体播放设备 ID
+            string defaultId = null;
+            if (enumerator.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Multimedia, out var defDev) == 0 && defDev != null)
+            {
+                try { defDev.GetId(out defaultId); }
+                finally { SafeRelease(defDev); }
+            }
+            DefaultDeviceId = defaultId;
+
+            if (enumerator.EnumAudioEndpoints(EDataFlow.Render, NativeMethods.DEVICE_STATE_ACTIVE,
+                    out var devices) != 0 || devices == null)
+                return;
+
+            try
+            {
+                devices.GetCount(out int count);
+                var activeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                for (int i = 0; i < count; i++)
+                {
+                    if (devices.Item(i, out var device) != 0 || device == null) continue;
+                    try
+                    {
+                        if (device.GetId(out string id) != 0 || string.IsNullOrEmpty(id)) continue;
+                        activeIds.Add(id);
+
+                        string friendly = ReadDeviceFriendlyName(device) ?? id;
+                        var apoState = _preamp.InspectDeviceApo(id);
+                        bool isDefault = string.Equals(id, defaultId, StringComparison.OrdinalIgnoreCase);
+
+                        if (_devicesById.TryGetValue(id, out var existing))
+                        {
+                            existing.FriendlyName = friendly;
+                            existing.ApoState = apoState;
+                            existing.IsDefault = isDefault;
+                        }
+                        else
+                        {
+                            var iid = ComGuids.IAudioSessionManager2;
+                            if (device.Activate(ref iid, NativeMethods.CLSCTX_ALL, IntPtr.Zero, out object mgrObj) != 0 || mgrObj == null)
+                                continue;
+
+                            var slot = new OutputDeviceSlot
+                            {
+                                DeviceId = id,
+                                FriendlyName = friendly,
+                                Manager = (IAudioSessionManager2)mgrObj,
+                                ApoState = apoState,
+                                IsDefault = isDefault,
+                            };
+                            _devices.Add(slot);
+                            _devicesById[id] = slot;
+                        }
+                    }
+                    finally
+                    {
+                        SafeRelease(device);
+                    }
+                }
+
+                // 同步默认设备状态信息
+                if (defaultId != null && _devicesById.TryGetValue(defaultId, out var defSlot))
+                {
+                    DefaultDeviceName = defSlot.FriendlyName;
+                    DefaultDeviceApoState = defSlot.ApoState;
+                }
+                else if (_devices.Count > 0)
+                {
+                    DefaultDeviceName = _devices[0].FriendlyName;
+                    DefaultDeviceApoState = _devices[0].ApoState;
+                }
+                else
+                {
+                    DefaultDeviceName = null;
+                    DefaultDeviceApoState = _preamp.IsAvailable
+                        ? EndpointApoState.NotHookedToDevice
+                        : EndpointApoState.NotInstalled;
+                }
+
+                // 更新已存在会话上缓存的设备 APO 状态
+                foreach (var s in _byInstance.Values)
+                {
+                    if (s.DeviceId != null && _devicesById.TryGetValue(s.DeviceId, out var dev))
+                    {
+                        s.DeviceApoState = dev.ApoState;
+                        s.DeviceName = dev.FriendlyName;
+                    }
+                }
+            }
+            finally
+            {
+                SafeRelease(devices);
+            }
+        }
+        catch { /* 枚举失败时保持现有设备缓存 */ }
+        finally
+        {
+            SafeRelease(enumerator);
+        }
+    }
+
+    private static string ReadDeviceFriendlyName(IMMDevice device)
+    {
+        if (device.OpenPropertyStore(NativeMethods.STGM_READ, out var store) != 0 || store == null)
+            return null;
+        try
+        {
+            var key = PkeyDeviceFriendlyName;
+            if (store.GetValue(ref key, out var val) != 0) return null;
+            try { return val.AsString(); }
+            finally { val.Clear(); }
+        }
+        catch { return null; }
+        finally { SafeRelease(store); }
+    }
+
+    /// <summary>重新扫描所有活动播放设备上的音频会话。</summary>
     public void Refresh()
     {
         if (_handedOff) return;
@@ -224,25 +423,22 @@ internal sealed class MixerEngine : IDisposable
             foreach (var s in app.Sessions)
                 s.Seen = false;
 
-        foreach (var mgr in _managers)
+        foreach (var slot in _devices)
         {
-            if (mgr.GetSessionEnumerator(out var sessions) != 0) continue;
-            if (sessions.GetCount(out int n) != 0) continue;
+            if (slot.Manager.GetSessionEnumerator(out var sessions) != 0 || sessions == null) continue;
+            if (sessions.GetCount(out int n) != 0) { SafeRelease(sessions); continue; }
 
             for (int i = 0; i < n; i++)
             {
-                if (sessions.GetSession(i, out var control) != 0) continue;
+                if (sessions.GetSession(i, out var control) != 0 || control == null) continue;
 
                 bool kept = false;
                 try
                 {
-                    if (control is IAudioSessionControl2 ctl2) kept = AddOrUpdate(ctl2);
+                    if (control is IAudioSessionControl2 ctl2) kept = AddOrUpdate(ctl2, slot);
                 }
-                catch (COMException) { /* session zmizela behem enumerace */ }
+                catch (COMException) { /* 枚举期间会话消失 */ }
 
-                // Co si nenechavame, musime uvolnit. Kazde vytazeni session
-                // zvysi pocitadlo referenci; bez tohoto rostla nativni pamet
-                // procesu dokola, protoze seznam obnovujeme porad.
                 if (!kept) SafeRelease(control);
             }
 
@@ -251,66 +447,85 @@ internal sealed class MixerEngine : IDisposable
 
         RegisterWatchers();
 
-        // uklid zmizelych session a prazdnych aplikaci
+        // 清理已退出或失效的会话与空应用
         foreach (var app in _apps.Values.ToList())
         {
             app.Sessions.RemoveAll(s =>
             {
                 if (s.Seen && !s.Broken && s.State != AudioSessionState.Expired) return false;
                 _byInstance.Remove(s.InstanceId);
+                SafeRelease(s.Control);
                 return true;
             });
+
             if (app.Sessions.Count == 0)
             {
-                // 注意：app.Icon 由 _iconCache 统一持有并复用，此处不可 Dispose，避免同类应用重启时取到已释放的句柄
                 _apps.Remove(app.Key);
+            }
+            else
+            {
+                UpdateAppDeviceFlags(app);
             }
         }
     }
 
-    /// <summary>
-    /// Registrace musi probehnout az po prvnim vytvoreni session enumeratoru,
-    /// jinak ji audio engine tise zahodi. Proto az na konci Refresh().
-    /// </summary>
+    private void UpdateAppDeviceFlags(AppEntry app)
+    {
+        bool anyApo = false;
+        string devName = null;
+        for (int i = 0; i < app.Sessions.Count; i++)
+        {
+            var s = app.Sessions[i];
+            if (devName == null && !string.IsNullOrEmpty(s.DeviceName))
+                devName = s.DeviceName;
+            if (IsEffectiveApo(s.DeviceApoState))
+            {
+                anyApo = true;
+                devName = s.DeviceName;
+            }
+        }
+        app.OnApoDevice = anyApo;
+        app.PrimaryDeviceName = devName;
+    }
+
     private void RegisterWatchers()
     {
-        if (_watchers.Count > 0 || _managers.Count == 0) return;
-
-        foreach (var mgr in _managers)
+        if (_devices.Count == 0) return;
+        foreach (var slot in _devices)
         {
+            if (_watchers.Any(w => ReferenceEquals(w.Manager, slot.Manager))) continue;
             var watcher = new SessionWatcher(OnSessionCreated);
-            if (mgr.RegisterSessionNotification(watcher) == 0)
-                _watchers.Add(watcher);   // drzime referenci, aby ji nesebral GC
+            try
+            {
+                if (slot.Manager.RegisterSessionNotification(watcher) == 0)
+                    _watchers.Add((slot.Manager, watcher));
+            }
+            catch { }
         }
     }
 
-    /// <summary>Uvolni COM referenci, kterou uz nedrzime. Nikdy nesmi shodit obnovu.</summary>
     private static void SafeRelease(object comObject)
     {
         try { if (comObject != null && Marshal.IsComObject(comObject)) Marshal.ReleaseComObject(comObject); }
         catch { }
     }
 
-    /// <summary>
-    /// Vraci true, pokud jsme si COM objekt session nechali. Pri false ho
-    /// volajici uvolni.
-    /// </summary>
-    private bool AddOrUpdate(IAudioSessionControl2 ctl2)
+    private bool AddOrUpdate(IAudioSessionControl2 ctl2, OutputDeviceSlot slot)
     {
         if (ctl2.GetSessionInstanceIdentifier(out string instanceId) != 0 || instanceId == null) return false;
 
-        // Uz zname? Pak jen odskrtneme a hotovo. Drive se pro kazdou session
-        // pri kazdem obnoveni znovu volalo OpenProcess a hledalo se v seznamu.
         if (_byInstance.TryGetValue(instanceId, out var known))
         {
             known.Seen = true;
+            known.DeviceId = slot.DeviceId;
+            known.DeviceName = slot.FriendlyName;
+            known.DeviceApoState = slot.ApoState;
             return false;
         }
 
         bool isSystem = ctl2.IsSystemSoundsSession() == 0;
         ctl2.GetProcessId(out int pid);
 
-        // vlastni session nechceme ridit
         if (!isSystem && pid == Environment.ProcessId) return false;
 
         string exePath = isSystem ? null : GetCachedProcessPath(pid);
@@ -336,7 +551,6 @@ internal sealed class MixerEngine : IDisposable
                     if (!hasExplicitDisplayName && _friendlyNameCache.TryGetValue(exePath, out var cachedName) && !string.IsNullOrWhiteSpace(cachedName))
                         displayName = cachedName;
 
-                    // 若图标或 PE 文件描述尚未缓存，派发到后台线程异步读取，绝不阻塞 UI 线程磁盘 I/O
                     if (!_iconCache.ContainsKey(exePath) || (!hasExplicitDisplayName && !_friendlyNameCache.ContainsKey(exePath)))
                         QueueMetadataLoad(exePath, needFriendlyName: !hasExplicitDisplayName);
                 }
@@ -357,20 +571,32 @@ internal sealed class MixerEngine : IDisposable
         {
             Control = ctl2,
             InstanceId = instanceId,
+            DeviceId = slot.DeviceId,
+            DeviceName = slot.FriendlyName,
+            DeviceApoState = slot.ApoState,
             ProcessId = pid,
             IsSystemSounds = isSystem,
             Seen = true,
         };
 
-        if (ctl2 is ISimpleAudioVolume vol) handle.Volume = vol;
+        if (ctl2 is ISimpleAudioVolume vol)
+        {
+            handle.Volume = vol;
+            try
+            {
+                if (vol.GetMasterVolume(out float cur) == 0)
+                    app.WindowsVolume = cur;
+            }
+            catch { }
+        }
         if (ctl2 is IAudioMeterInformation meter) handle.Meter = meter;
 
         app.Sessions.Add(handle);
+        UpdateAppDeviceFlags(app);
         _byInstance[instanceId] = handle;
         return true;
     }
 
-    /// <summary>零磁盘 I/O 快速获取初始显示名，避免在 UI 线程读取 PE 文件版本资源造成卡顿。</summary>
     private static string GetFastDisplayName(IAudioSessionControl2 ctl, string exePath, int pid, out bool hasExplicitDisplayName)
     {
         hasExplicitDisplayName = false;
@@ -430,7 +656,6 @@ internal sealed class MixerEngine : IDisposable
         });
     }
 
-    /// <summary>在 UI 线程应用后台提取完成的名称与图标，并返回需刷新的 AppEntry（若仍在列表中）。</summary>
     public AppEntry ApplyLoadedMetadata(string exePath, string friendlyName, Icon icon)
     {
         if (_handedOff)
@@ -441,7 +666,6 @@ internal sealed class MixerEngine : IDisposable
 
         if (_iconCache.TryGetValue(exePath, out var existingIcon))
         {
-            // 已存在缓存，释放本次重复提取的句柄
             if (!ReferenceEquals(existingIcon, icon)) icon?.Dispose();
             icon = existingIcon;
         }
@@ -471,10 +695,6 @@ internal sealed class MixerEngine : IDisposable
         return changed ? app : null;
     }
 
-    /// <summary>
-    /// Uklidi nazvy, ktere vznikaji buildovacimi konvencemi enginu -
-    /// treba "FortniteClient-Win64-Shipping" je proste Fortnite.
-    /// </summary>
     private static string Tidy(string name)
     {
         foreach (var suffix in new[] { "-Win64-Shipping", "-Win32-Shipping", "-WinGDK-Shipping" })
@@ -487,41 +707,58 @@ internal sealed class MixerEngine : IDisposable
         return name;
     }
 
-    /// <summary>
-    /// Cesta k .exe podle PID. OpenProcess je systemove volani a driv se delalo
-    /// pro kazdou session pri kazdem obnoveni seznamu.
-    /// </summary>
     private string GetCachedProcessPath(int pid)
     {
         if (_pathCache.TryGetValue(pid, out string cached)) return cached;
         string path = NativeMethods.GetProcessPath(pid);
-        if (_pathCache.Count > 256) _pathCache.Clear();   // PID se casem recykluji
+        if (_pathCache.Count > 256) _pathCache.Clear();
         _pathCache[pid] = path;
         return path;
     }
 
     // ------------------------------------------------------------------
-    // Prepocet a aplikace hlasitosti
+    // 单应用控制与核心余量重算
     // ------------------------------------------------------------------
 
     public void SetGain(AppEntry app, double gain)
     {
+        if (app.Locked || app.Ignored) return;
         app.Gain = Math.Clamp(gain, 0.0, MaxGainPercent / 100.0);
-        // hlidac zacina od plneho zesileni a ubere si sam, az kdyz je proc
         app.DuckGain = app.Gain;
         Apply();
     }
 
     public void SetMuted(AppEntry app, bool muted)
     {
+        if (app.Ignored) return;
         app.Muted = muted;
         Apply();
     }
 
-    /// <summary>
-    /// Nastavi silu hlidace u jedne aplikace (0 az 1). Pri nule se pripadny
-    /// probihajici utlum hned pusti, at aplikace nezustane viset stazena.
-    /// </summary>
+    public void SetLocked(AppEntry app, bool locked)
+    {
+        app.Locked = locked;
+    }
+
+    public void SetIgnored(AppEntry app, bool ignored)
+    {
+        if (app.Ignored == ignored) return;
+        app.Ignored = ignored;
+        if (ignored)
+        {
+            app.IsDucking = false;
+            app.DuckGain = app.Gain;
+        }
+        Apply();
+    }
+
+    public void SetNoPushHeadroom(AppEntry app, bool noPush)
+    {
+        if (app.NoPushHeadroom == noPush) return;
+        app.NoPushHeadroom = noPush;
+        Apply();
+    }
+
     public void SetWatchdogStrength(AppEntry app, double strength)
     {
         app.WatchdogStrength = Math.Clamp(strength, 0.0, 1.0);
@@ -533,53 +770,140 @@ internal sealed class MixerEngine : IDisposable
         Apply();
     }
 
+    /// <summary>纯计算辅助：按模式与参与应用增益计算目标余量倍率（便于单测与精准核验）。</summary>
+    internal static double ComputeTargetHeadroomGain(
+        HeadroomMode mode,
+        double fixedGain,
+        double dynamicBaseGain,
+        bool rememberHeadroom,
+        double rememberedMaxGain,
+        IEnumerable<double> activeParticipatingGains)
+    {
+        double cap = MaxGainPercent / 100.0;
+        if (mode == HeadroomMode.Fixed)
+            return Math.Clamp(fixedGain, 1.0, cap);
+
+        double best = Math.Clamp(dynamicBaseGain, 1.0, cap);
+        if (activeParticipatingGains != null)
+        {
+            foreach (double g in activeParticipatingGains)
+            {
+                double clamped = Math.Clamp(g, 0.0, cap);
+                if (clamped > best) best = clamped;
+            }
+        }
+        if (rememberHeadroom)
+        {
+            double rem = Math.Clamp(rememberedMaxGain, 1.0, cap);
+            if (rem > best) best = rem;
+        }
+        return best;
+    }
+
+    /// <summary>纯计算辅助：计算单个会话应写入 Windows 音量合成器的目标值（0–1）。</summary>
+    internal static float ComputeSessionVolume(
+        double effectiveGain,
+        bool muted,
+        bool noPushHeadroom,
+        HeadroomMode mode,
+        double headroom)
+    {
+        if (muted) return 0f;
+        double h = Math.Max(1.0, headroom);
+        double gain = (mode == HeadroomMode.Dynamic && noPushHeadroom)
+            ? Math.Min(effectiveGain, h)
+            : effectiveGain;
+        return (float)Math.Clamp(gain / h, 0.0, 1.0);
+    }
+
     /// <summary>
-    /// Srdce cele veci: nejhlasitejsi aplikace urcuje headroom, ten se posle
-    /// do APO jako preamp a vsechny aplikace se o nej podeli pres session volume.
-    /// Vysledna hlasitost aplikace = preamp * (gain / preamp) = gain. Presne.
+    /// 重新计算 APO 设备余量与非 APO 设备比例余量，并按防爆音安全顺序应用到 APO 与各应用会话。
     /// </summary>
     public void Apply()
     {
         if (_handedOff) return;
         _preamp.RefreshExternalDb();
 
-        double maxGain = 1.0;
-        foreach (var app in _apps.Values)
+        bool anyApo = AnyDeviceHasEffectiveApo;
+
+        // 1. 计算 APO 主余量（仅纳入参与 APO 链路、未忽略、未勾选不推高的应用；静音不再触发余量收缩抖动）
+        double apoNeededGain = 1.0;
+        double newApoHeadroom = 1.0;
+        double apoNeededDb = 0.0;
+
+        if (anyApo)
         {
-            if (app.Muted) continue;
-            if (app.Gain > maxGain) maxGain = app.Gain;
+            var apoGains = new List<double>();
+            foreach (var app in _apps.Values)
+            {
+                if (app.Ignored || app.NoPushHeadroom) continue;
+                if (!UsesApoPipeline(app)) continue;
+                apoGains.Add(app.Gain);
+            }
+
+            apoNeededGain = ComputeTargetHeadroomGain(
+                Mode,
+                FixedHeadroomGain,
+                DynamicBaseGain,
+                RememberHeadroom,
+                RememberedMaxGain,
+                apoGains);
+
+            apoNeededDb = PreampBackend.GainToDb(apoNeededGain);
+            double achievedDb = Math.Max(apoNeededDb, _preamp.ExternalDb);
+            newApoHeadroom = Math.Max(1.0, PreampBackend.DbToGain(achievedDb));
         }
-        if (RememberHeadroom && RememberedMaxGain > maxGain)
-            maxGain = RememberedMaxGain;
+        else if (_preamp.IsAvailable)
+        {
+            // 已装 APO 但当前无设备生效时，不向 APO 叠加额外 dB，只保持 0 dB
+            apoNeededDb = 0.0;
+            newApoHeadroom = 1.0;
+        }
 
-        // Kolik zesileni bude zarizeni mit. Uzivateluv vlastni preamp se
-        // zapocita, protoze Equalizer APO preampy scita.
-        // Drzime aspon zakladni rezervu, at je porad z ceho brat.
-        double neededDb = Math.Max(PreampBackend.GainToDb(maxGain), BaseHeadroomDb);
-        double achievedDb = _preamp.IsAvailable
-            ? Math.Max(neededDb, _preamp.ExternalDb)
-            : neededDb;
+        // 2. 计算非 APO 设备的独立比例余量（默认原生模式恒为 1.0，绝不压低其他应用）
+        double newRatioHeadroom = 1.0;
+        if (NoApoRatioMode)
+        {
+            var nonApoGains = new List<double>();
+            foreach (var app in _apps.Values)
+            {
+                if (app.Ignored || app.NoPushHeadroom) continue;
+                if (UsesApoPipeline(app)) continue;
+                nonApoGains.Add(app.Gain);
+            }
 
-        double newHeadroom = Math.Max(1.0, PreampBackend.DbToGain(achievedDb));
+            newRatioHeadroom = ComputeTargetHeadroomGain(
+                Mode,
+                FixedHeadroomGain,
+                DynamicBaseGain,
+                RememberHeadroom,
+                RememberedMaxGain,
+                nonApoGains);
+        }
 
-        // POZOR na poradi. Preamp a session hlasitosti se nasobi, takze
-        // mezistav, kdy uz je zvednuty preamp ale jeste nejsou stazene
-        // hlasitosti, znamena rana do usi. Proto vzdy nejdriv ten krok,
-        // ktery jde smerem dolu:
-        //   headroom roste  -> nejdriv stahnout hlasitosti, pak zvednout preamp
-        //   headroom klesa  -> nejdriv snizit preamp, pak povolit hlasitosti
-        bool rising = newHeadroom > Headroom + 1e-6;
+        RatioHeadroom = newRatioHeadroom;
+
+        // 3. 安全顺序：余量升高先降会话再抬 APO；余量降低先降 APO 再抬会话，杜绝瞬态爆音
+        bool rising = newApoHeadroom > Headroom + 1e-6;
 
         if (rising)
         {
-            Headroom = newHeadroom;
+            Headroom = newApoHeadroom;
             ApplySessionVolumes();
-            if (_preamp.IsAvailable) _preamp.EnsureHeadroomDb(neededDb);
+            if (_preamp.IsAvailable)
+            {
+                if (anyApo) _preamp.EnsureHeadroomDb(apoNeededDb);
+                else _preamp.SetOwnDb(0);
+            }
         }
         else
         {
-            if (_preamp.IsAvailable) _preamp.EnsureHeadroomDb(neededDb);
-            Headroom = newHeadroom;
+            if (_preamp.IsAvailable)
+            {
+                if (anyApo) _preamp.EnsureHeadroomDb(apoNeededDb);
+                else _preamp.SetOwnDb(0);
+            }
+            Headroom = newApoHeadroom;
             ApplySessionVolumes();
         }
     }
@@ -588,13 +912,19 @@ internal sealed class MixerEngine : IDisposable
     {
         foreach (var app in _apps.Values)
         {
-            float target = app.Muted ? 0f : (float)Math.Clamp(EffectiveGain(app) / Headroom, 0.0, 1.0);
+            // 被忽略的应用彻底放手，绝不读写其 Windows 会话音量
+            if (app.Ignored) continue;
+
+            double effGain = EffectiveGain(app);
             foreach (var s in app.Sessions)
             {
                 if (s.Volume == null) continue;
+                bool sessionUsesApo = _preamp.IsAvailable && (!IsolateByDevice || IsEffectiveApo(s.DeviceApoState));
+                double denom = sessionUsesApo ? Headroom : (NoApoRatioMode ? RatioHeadroom : 1.0);
+                float target = ComputeSessionVolume(effGain, app.Muted, app.NoPushHeadroom, Mode, denom);
+
                 try
                 {
-                    // tady ctenim overujeme i to, jestli hlasitost nezmenil nekdo jiny
                     if (s.Volume.GetMasterVolume(out float cur) == 0 && Math.Abs(cur - target) < 0.0005f)
                     {
                         s.LastSet = target;
@@ -609,56 +939,20 @@ internal sealed class MixerEngine : IDisposable
     }
 
     // ------------------------------------------------------------------
-    // Hlidac hlasitosti
+    // 响度守护（防爆音）
     // ------------------------------------------------------------------
 
-    /// <summary>Zapina automaticke ubirani zesileni u hlasitych zvuku.</summary>
     public bool WatchdogEnabled { get; set; }
-
-    /// <summary>
-    /// Strop vysledne hlasitosti. 1.0 znamena "nikdy hlasiteji, nez kdyby
-    /// aplikace hrala na 100 %" - presne to, aby vystrel nebo auto neprelezly,
-    /// zatimco tiche zvuky si boost uzijou naplno. Niz = prisnejsi hlidac.
-    /// </summary>
     public double Ceiling { get; set; } = 1.0;
-
-    /// <summary>
-    /// Nejnizsi hlasitost, na kterou smi hlidac stahnout. 1.0 znamena, ze
-    /// nikdy nejde pod puvodni hlasitost - hlidac pak jen ubira boost a tim
-    /// pusobi vyhradne na zesilene aplikace. Nizsi hodnota ho pousti i na
-    /// aplikace bez zesileni, protoze u nich neni co ubirat nez samotnou
-    /// hlasitost.
-    /// </summary>
     public double Floor { get; set; } = 1.0;
-
-    /// <summary>Hlidac zasahuje i do aplikaci, ktere nejsou zesilene.</summary>
     private bool WatchesEverything => Floor < 0.999;
-
-    /// <summary>Za jak dlouho utlum plne nastoupi (ms).</summary>
     public int AttackMs { get; set; } = 100;
-
-    /// <summary>Za jak dlouho se zesileni vrati po odezneni hlasiteho zvuku (ms).</summary>
     public int ReleaseMs { get; set; } = 1000;
-
-    /// <summary>
-    /// Tvar prechodu, 0 az 1. Casy rikaji jak dlouho, tohle rika jak.
-    /// 0 = rovnomerna rampa: konstantni rychlost, dojede presne v zadanem case,
-    ///     ale zacatek i konec jsou ostre.
-    /// 1 = exponencialni: rychly rozjezd a mekky dojezd, prirozenejsi, zato
-    ///     se k cili jen asymptoticky bliží.
-    /// </summary>
     public double Smoothness { get; set; } = 1.0;
 
-    /// <summary>
-    /// Nejrychlejsi perioda vzorkovani. Niz uz to nema smysl - WinForms casovac
-    /// stoji na WM_TIMER s rozlisenim kolem 15,6 ms.
-    /// </summary>
     public const int TickMs = 16;
-
-    /// <summary>Klidova perioda, kdyz neni co hlidat.</summary>
     public const int IdleTickMs = 40;
 
-    /// <summary>True, kdyz nekterou aplikaci opravdu hlidame.</summary>
     public bool NeedsFastTick
     {
         get
@@ -666,36 +960,25 @@ internal sealed class MixerEngine : IDisposable
             if (!WatchdogEnabled) return false;
             foreach (var app in _apps.Values)
             {
-                if (app.Muted || app.WatchdogStrength <= 0.001) continue;
+                if (app.Ignored || app.Muted || app.WatchdogStrength <= 0.001) continue;
                 if (WatchesEverything || app.Gain > 1.0) return true;
             }
             return false;
         }
     }
 
-    // Skutecne uplynuly cas mezi vzorky. Casovac ve Windows nechodi presne a
-    // tempo navic menime podle toho, jestli je co hlidat - pocitat s pevnou
-    // periodou by znamenalo, ze zadane casy nesedi.
-    private readonly System.Diagnostics.Stopwatch _tickClock = System.Diagnostics.Stopwatch.StartNew();
+    private readonly Stopwatch _tickClock = Stopwatch.StartNew();
     private double _lastTickMs;
 
-    // Prevod "za jak dlouho" na exponencialni koeficient. Delime tremi,
-    // protoze po trech casovych konstantach je zmena z 95 % hotova.
     private static double CoefFromMs(int ms, double dt)
         => Math.Min(1.0, 1.0 - Math.Exp(-dt / Math.Max(0.5, ms / 3.0)));
 
-    /// <summary>
-    /// O kolik se posunout k cili za jeden vzorek. Michame rovnomernou rampu
-    /// s exponencialou podle nastavene plynulosti.
-    /// </summary>
     private double StepToward(double current, double target, int ms, double range, double dt)
     {
         double distance = target - current;
         if (Math.Abs(distance) < 1e-6) return 0;
 
         double exponential = distance * CoefFromMs(ms, dt);
-
-        // rampa ujede za zadany cas cely pouzitelny rozsah, nikdy neprestreli
         double perTick = Math.Max(range, 0.05) * dt / Math.Max(1.0, ms);
         double linear = Math.Sign(distance) * Math.Min(perTick, Math.Abs(distance));
 
@@ -703,28 +986,24 @@ internal sealed class MixerEngine : IDisposable
         return linear * (1.0 - s) + exponential * s;
     }
 
-    /// <summary>Hlida se u teto aplikace vubec neco?</summary>
     private bool IsWatched(AppEntry app)
-        => WatchdogEnabled && app.WatchdogStrength > 0.001 && (app.Gain > 1.0 || WatchesEverything);
+        => WatchdogEnabled && !app.Ignored && app.WatchdogStrength > 0.001 && (app.Gain > 1.0 || WatchesEverything);
 
-    /// <summary>Zesileni, ktere ma aplikace prave dostat (s ohledem na hlidac).</summary>
     private double EffectiveGain(AppEntry app)
-        => IsWatched(app) ? app.DuckGain : app.Gain;
+    {
+        double baseGain = IsWatched(app) ? app.DuckGain : app.Gain;
+        if (!UsesApoPipeline(app) && !NoApoRatioMode)
+            return Math.Min(baseGain, 1.0);
+        if (Mode == HeadroomMode.Dynamic && app.NoPushHeadroom)
+            return Math.Min(baseGain, GetAppHeadroom(app));
+        return baseGain;
+    }
 
-    /// <summary>
-    /// Je videt seznam aplikaci? Kdyz ne (okno je v oznamovaci oblasti), staci
-    /// vzorkovat jen to, co potrebuje hlidac. Zbytek je jen pro kresleni a
-    /// kazdy dotaz do audio enginu neco stoji - pri sesti aplikacich to bylo
-    /// pres tisic COM volani za sekundu do prazdna.
-    /// </summary>
     public bool MetersVisible { get; set; } = true;
 
-    // Hlasitost ze smesovace Windows se meni rukou uzivatele, ne po vzorcich.
-    // Cist ji sedesatkrat za sekundu nema smysl - staci nekolikrat za sekundu.
     private double _volumeReadAge;
     private const double VolumeReadPeriodMs = 250;
 
-    /// <summary>Aktualizuje metry a hlidac. Volat casto (~30x za sekundu).</summary>
     public void UpdateMeters()
     {
         if (_handedOff) return;
@@ -754,7 +1033,6 @@ internal sealed class MixerEngine : IDisposable
             }
             app.RawPeak = peak;
 
-            // bez LINQ - tohle bezi desitky krat za sekundu
             if (readVolumes)
             {
                 for (int i = 0; i < app.Sessions.Count; i++)
@@ -769,33 +1047,23 @@ internal sealed class MixerEngine : IDisposable
 
             if (watched)
             {
-                // Nikdy nezesilujeme nad to, co si uzivatel nastavil, a nikdy
-                // netlumime pod podlahu. Kdyz je slider niz nez podlaha,
-                // rozhoduje slider - hlidac hlasitost nikdy nezvysuje.
-                double lo = Math.Min(Floor, app.Gain);
-
-                // Kolik zesileni jeste projde, aniz by vysledek prelezl strop.
-                // Metr je PRE-volume, takze peak je primo surova hlasitost zvuku
-                // a vysledek je peak * zesileni - zadny headroom se do toho neplete.
+                double maxGain = EffectiveMaxGainForWatchdog(app);
+                double lo = Math.Min(Floor, maxGain);
                 double allowed = peak > 0.0005f
-                    ? Math.Clamp(Ceiling / peak, lo, app.Gain)
-                    : app.Gain;
+                    ? Math.Clamp(Ceiling / peak, lo, maxGain)
+                    : maxGain;
 
-                // Sila hlidace u teto aplikace. Zasah se meri od zesileni, ktere
-                // si uzivatel nastavil - pri 25 % se ubere jen ctvrtina toho, co
-                // by hlidac ubral naplno, a stejne se zvedne i podlaha, aby se
-                // utlum nedostal hloubeji, nez sila povoluje.
                 double strength = Math.Clamp(app.WatchdogStrength, 0.0, 1.0);
                 if (strength < 1.0)
                 {
-                    allowed = app.Gain + (allowed - app.Gain) * strength;
-                    lo = app.Gain + (lo - app.Gain) * strength;
+                    allowed = maxGain + (allowed - maxGain) * strength;
+                    lo = maxGain + (lo - maxGain) * strength;
                 }
 
                 int ms = allowed < app.DuckGain ? AttackMs : ReleaseMs;
-                app.DuckGain += StepToward(app.DuckGain, allowed, ms, app.Gain - lo, dt);
-                app.DuckGain = Math.Clamp(app.DuckGain, lo, app.Gain);
-                app.IsDucking = app.DuckGain < app.Gain - 0.02;
+                app.DuckGain += StepToward(app.DuckGain, allowed, ms, maxGain - lo, dt);
+                app.DuckGain = Math.Clamp(app.DuckGain, lo, maxGain);
+                app.IsDucking = app.DuckGain < maxGain - 0.02;
             }
             else
             {
@@ -803,28 +1071,36 @@ internal sealed class MixerEngine : IDisposable
                 app.IsDucking = false;
             }
 
-            // metr ukazuje, co je opravdu slyset = surovy zvuk krat platne zesileni
-            app.Peak = (float)Math.Min(1.0, peak * EffectiveGain(app));
+            double displayScale = app.Ignored
+                ? app.WindowsVolume * (UsesApoPipeline(app) ? Headroom : 1.0)
+                : EffectiveGain(app);
+            app.Peak = (float)Math.Min(1.0, peak * displayScale);
         }
 
         if (WatchdogEnabled) PushDuckedVolumes();
     }
 
-    /// <summary>
-    /// Zapise hlasitosti podle aktualniho utlumu. Zamerne nesaha na preamp -
-    /// ten se zapisuje do souboru a prepisovat ho 30x za sekundu by rozsekalo
-    /// zvuk i disk. Utlum se resi vyhradne hlasitosti session.
-    /// </summary>
+    private double EffectiveMaxGainForWatchdog(AppEntry app)
+    {
+        if (!UsesApoPipeline(app) && !NoApoRatioMode) return Math.Min(app.Gain, 1.0);
+        if (Mode == HeadroomMode.Dynamic && app.NoPushHeadroom) return Math.Min(app.Gain, GetAppHeadroom(app));
+        return app.Gain;
+    }
+
     private void PushDuckedVolumes()
     {
         foreach (var app in _apps.Values)
         {
-            if (app.Muted || !IsWatched(app)) continue;
+            if (app.Ignored || app.Muted || !IsWatched(app)) continue;
 
-            float target = (float)Math.Clamp(EffectiveGain(app) / Headroom, 0.0, 1.0);
+            double effGain = EffectiveGain(app);
             foreach (var s in app.Sessions)
             {
                 if (s.Volume == null) continue;
+                bool sessionUsesApo = _preamp.IsAvailable && (!IsolateByDevice || IsEffectiveApo(s.DeviceApoState));
+                double denom = sessionUsesApo ? Headroom : (NoApoRatioMode ? RatioHeadroom : 1.0);
+                float target = ComputeSessionVolume(effGain, false, app.NoPushHeadroom, Mode, denom);
+
                 if (Math.Abs(s.LastSet - target) < 0.002f) continue;
                 try
                 {
@@ -837,74 +1113,52 @@ internal sealed class MixerEngine : IDisposable
     }
 
     // ------------------------------------------------------------------
+    // 退出交接与还原
+    // ------------------------------------------------------------------
 
-    /// <summary>
-    /// Predani rizeni pri ukonceni. Cilem je, aby zvuk znel dal presne stejne
-    /// i bez bezici aplikace.
-    ///
-    /// Nas vlastni preamp jde na nulu a hlasitosti session se prepocitaji proti
-    /// preampu, ktery ma uzivatel v Equalizer APO sam. Vysledek kazde aplikace
-    /// tim zustava nezmeneny - jen uz ho nedrzime my.
-    ///
-    /// Nas preamp zamerne nenechavame nahore: nemel by ho kdo kompenzovat a
-    /// prvni nove spustena aplikace by dostala plny boost do usi. Proto se
-    /// udrzi jen zesileni, ktere se vejde do uzivatelova vlastniho preampu;
-    /// cokoli nad to se srovna dolu.
-    /// </summary>
+    /// <summary>退出程序时平滑交还音量控制权：先撤除本程序 APO 前置放大，再按用户原有 Preamp 还原各托管应用音量。</summary>
     public void HandOff()
     {
         if (_handedOff) return;
         _handedOff = true;
 
-        // Zakladni rezervu drzime jen dokud bezime; po ukonceni ji nema kdo
-        // kompenzovat, takze zustava jen to, co ma uzivatel sam v config.txt.
         _preamp.RefreshExternalDb();
         double external = Math.Max(1.0, PreampBackend.DbToGain(_preamp.ExternalDb));
 
-        // nejdriv dolu s preampem, teprve pak nahoru s hlasitostmi
         _preamp.Reset();
         Headroom = external;
+        RatioHeadroom = 1.0;
 
         foreach (var app in _apps.Values)
         {
-            float target = app.Muted ? 0f : (float)Math.Clamp(app.Gain / external, 0.0, 1.0);
+            if (app.Ignored) continue;
             foreach (var s in app.Sessions)
             {
                 if (s.Volume == null) continue;
+                bool sessionUsesApo = _preamp.IsAvailable && (!IsolateByDevice || IsEffectiveApo(s.DeviceApoState));
+                double denom = sessionUsesApo ? external : 1.0;
+                float target = app.Muted ? 0f : (float)Math.Clamp(app.Gain / denom, 0.0, 1.0);
                 try { s.Volume.SetMasterVolume(target, ref _eventContext); }
                 catch { }
             }
         }
     }
 
-    /// <summary>
-    /// Ukonceni pri vypinani nebo odhlaseni Windows. Zamerne se nesaha na
-    /// zadnou session:
-    ///
-    /// Pri vypinani se audio engine boura soubezne s nami a kazde COM volani do
-    /// nej muze cekat vteriny. Windows mezitim ceka, az nase okno odpovi na
-    /// WM_ENDSESSION - a kdyz neodpovi, drzi celou obrazovku "aplikace brani
-    /// vypnuti". Hlasitosti session stejne zanikaji s procesy, ktere je vlastni,
-    /// takze jedine, co musi zustat srovnane, je nas preamp - a to je zapis do
-    /// souboru, ktery trva zlomek milisekundy.
-    /// </summary>
     public void ShutdownFast()
     {
         _handedOff = true;
         try { _preamp.Reset(); } catch { }
     }
 
-    /// <summary>
-    /// Uplny navrat pred zasah aplikace - vsechny session na 100 % a nas
-    /// preamp pryc. Pro tlacitko "Odebrat z Equalizer APO".
-    /// </summary>
     public void RevertToDefaults()
     {
         _preamp.Reset();
         Headroom = 1.0;
+        RatioHeadroom = 1.0;
 
         foreach (var app in _apps.Values)
         {
+            if (app.Ignored) continue;
             foreach (var s in app.Sessions)
             {
                 if (s.Volume == null) continue;
@@ -916,21 +1170,21 @@ internal sealed class MixerEngine : IDisposable
 
     public void Dispose()
     {
-        // Po rychlem ukonceni uz je audio engine mimo hru - odregistrovavat se
-        // z nej by znamenalo cekat na volani, ktere uz nema kdo obslouzit.
         if (_handedOff)
         {
             _watchers.Clear();
             _apps.Clear();
-            _managers.Clear();
+            _devices.Clear();
+            _devicesById.Clear();
             foreach (var icon in _iconCache.Values) icon?.Dispose();
             _iconCache.Clear();
+            _preamp.Dispose();
             return;
         }
 
-        for (int i = 0; i < _watchers.Count && i < _managers.Count; i++)
+        foreach (var (mgr, watcher) in _watchers)
         {
-            try { _managers[i].UnregisterSessionNotification(_watchers[i]); } catch { }
+            try { mgr.UnregisterSessionNotification(watcher); } catch { }
         }
         _watchers.Clear();
 
@@ -938,6 +1192,8 @@ internal sealed class MixerEngine : IDisposable
         foreach (var icon in _iconCache.Values) icon?.Dispose();
         _iconCache.Clear();
         _apps.Clear();
-        _managers.Clear();
+        _devices.Clear();
+        _devicesById.Clear();
+        _preamp.Dispose();
     }
 }
